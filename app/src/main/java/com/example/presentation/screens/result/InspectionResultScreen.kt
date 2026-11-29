@@ -54,6 +54,7 @@ fun InspectionResultScreen(
     result: ClassificationResult,
     onScanNext: () -> Unit,
     onBroadcastHeatmap: () -> Unit,
+    onOpenPolicyCenter: () -> Unit = {},
     onBackClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -722,6 +723,32 @@ fun InspectionResultScreen(
                                 fontSize = 10.sp,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(8.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(10.dp))
+
+                        OutlinedButton(
+                            onClick = onOpenPolicyCenter,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, if (isGenuine) EthioGreen else EthioRed),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("result_open_policy_center_button")
+                        ) {
+                            Icon(
+                                Icons.Default.Policy,
+                                contentDescription = null,
+                                tint = if (isGenuine) EthioGreen else EthioRed,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isAm) "የህግና የግንዛቤ ማዕከልን ይክፈቱ" else "Open Learn & Policy Center",
+                                color = if (isGenuine) EthioGreen else EthioRed,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
                             )
                         }
                     }

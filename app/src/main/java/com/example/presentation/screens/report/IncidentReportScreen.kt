@@ -31,7 +31,7 @@ import com.example.presentation.localization.LocalAppLanguage
 import com.example.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
-import androidx.compose.ui.platform.LocalContext
+import kotlinx.coroutines.withContext
 import com.example.presentation.components.LocationPermissionStatus
 import com.example.presentation.components.PermissionNotice
 import com.example.presentation.components.getCurrentLatLng
@@ -66,7 +66,6 @@ fun IncidentReportScreen(
     var isBuildingPdf by remember { mutableStateOf(false) }
 
     // --- Real GPS for the report ---
-    val context = LocalContext.current
     var gpsLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var locationProblem by remember { mutableStateOf<String?>(null) }
     var locationPermanentlyDenied by remember { mutableStateOf(false) }

@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.navArgument
+import com.example.data.local.PolicyProgressStore
 import com.example.data.local.ScanRecordEntity
 import com.example.data.repository.IntelligenceRepository
 import com.example.data.repository.ScanRepository
@@ -19,6 +22,8 @@ import com.example.presentation.screens.history.ScanHistoryScreen
 import com.example.presentation.screens.home.HomeScreen
 import com.example.presentation.screens.manual.ManualGuideScreen
 import com.example.presentation.screens.map.FraudMapScreen
+import com.example.presentation.screens.policy.PolicyCenterScreen
+import com.example.presentation.screens.policy.PolicyCenterTab
 import com.example.presentation.screens.report.IncidentReportScreen
 import com.example.presentation.screens.result.InspectionResultScreen
 import com.example.presentation.screens.scanner.ScannerScreen
@@ -33,6 +38,7 @@ fun AppNavHost(
     navController: NavHostController,
     scanRepo: ScanRepository,
     intelRepo: IntelligenceRepository,
+    policyProgressStore: PolicyProgressStore,
     classifier: BanknoteClassifier,
     serialOcr: BanknoteSerialOcr
 ) {
@@ -70,6 +76,9 @@ fun AppNavHost(
                 onNavigateToAlerts = { navController.navigate(Routes.ALERTS) },
                 onNavigateToIntel = { navController.navigate(Routes.INTELLIGENCE) },
                 onNavigateToHistory = { navController.navigate(Routes.HISTORY) },
+                onNavigateToPolicyCenter = { tab ->
+                    navController.navigate(Routes.policyCenterRoute(tab.name))
+                },
                 onScanDetailClick = { scan ->
                     currentInspectionResult = ClassificationResult(
                         label = if (scan.isGenuine) "genuine_${scan.denomination}_etb" else "counterfeit_${scan.denomination}_etb",
@@ -151,6 +160,9 @@ fun AppNavHost(
                         }
                     },
                     onBroadcastHeatmap = { navController.navigate(Routes.FRAUD_MAP) },
+                    onOpenPolicyCenter = {
+                        navController.navigate(Routes.policyCenterRoute(PolicyCenterTab.POLICY.name))
+                    },
                     onBackClick = { navController.popBackStack() }
                 )
             }
@@ -159,7 +171,31 @@ fun AppNavHost(
         composable(Routes.MANUAL_GUIDE) {
             ManualGuideScreen(
                 onBackClick = { navController.popBackStack() },
-                onReportIncident = { navController.navigate(Routes.REPORT) }
+                onReportIncident = { navController.navigate(Routes.REPORT) },
+                onOpenPolicyCenter = {
+                    navController.navigate(Routes.policyCenterRoute(PolicyCenterTab.LEARN.name))
+                }
+            )
+        }
+
+        composable(
+            route = Routes.POLICY_CENTER_WITH_TAB,
+            arguments = listOf(
+                navArgument("tab") {
+                    type = NavType.StringType
+                    defaultValue = PolicyCenterTab.LEARN.name
+                }
+            )
+        ) { backStackEntry ->
+            val tabArg = backStackEntry.arguments?.getString("tab") ?: PolicyCenterTab.LEARN.name
+            val initialTab = runCatching { PolicyCenterTab.valueOf(tabArg) }.getOrDefault(PolicyCenterTab.LEARN)
+            PolicyCenterScreen(
+                progressStore = policyProgressStore,
+                initialTab = initialTab,
+                onBackClick = { navController.popBackStack() },
+                onOpenManualGuide = { navController.navigate(Routes.MANUAL_GUIDE) },
+                onNavigateToReport = { navController.navigate(Routes.REPORT) },
+                onOpenScanner = { navController.navigate(Routes.SCANNER) }
             )
         }
 

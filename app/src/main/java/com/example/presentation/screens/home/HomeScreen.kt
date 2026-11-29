@@ -32,6 +32,7 @@ import com.example.presentation.components.DemoBadge
 import com.example.presentation.components.StatusBadge
 import com.example.presentation.components.TopShieldBar
 import com.example.presentation.localization.LocalAppLanguage
+import com.example.presentation.screens.policy.PolicyCenterTab
 import com.example.ui.theme.*
 
 @Composable
@@ -47,6 +48,7 @@ fun HomeScreen(
     onNavigateToAlerts: () -> Unit,
     onNavigateToIntel: () -> Unit,
     onNavigateToHistory: () -> Unit,
+    onNavigateToPolicyCenter: (PolicyCenterTab) -> Unit,
     onScanDetailClick: (ScanRecordEntity) -> Unit
 ) {
     val langManager = LocalAppLanguage.current
@@ -446,6 +448,126 @@ fun HomeScreen(
                             fontWeight = FontWeight.Bold,
                             color = EthioGreen
                         )
+                    }
+                }
+            }
+
+            // Learn & Awareness Policy Center Card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFFF1F8F3),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFB7DFC2)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onNavigateToPolicyCenter(PolicyCenterTab.LEARN) }
+                        .testTag("policy_center_home_card")
+                ) {
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(EthioGreen),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    Icons.Default.Policy,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isAm) "የትምህርትና ፖሊሲ ማዕከል" else "Learn & Awareness Policy Center",
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = if (isAm)
+                                        "የNBE ህጎች፣ በእጅ መመርመሪያ ዘዴዎችና የግንዛቤ ፈተና"
+                                    else
+                                        "Feel-Look-Tilt training, Federal Law (Proc. 1110/2019) & Quiz",
+                                    fontSize = 11.sp,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Icon(
+                                Icons.Default.ChevronRight,
+                                contentDescription = null,
+                                tint = EthioGreen
+                            )
+                        }
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, OutlineVariantLight),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onNavigateToPolicyCenter(PolicyCenterTab.LEARN) }
+                                    .testTag("home_policy_learn_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.School, contentDescription = null, tint = EthioGreen, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(if (isAm) "ይማሩ" else "Learn", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = EthioGreen)
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, OutlineVariantLight),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onNavigateToPolicyCenter(PolicyCenterTab.POLICY) }
+                                    .testTag("home_policy_law_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Gavel, contentDescription = null, tint = EthioRed, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(if (isAm) "ህግና ፖሊሲ" else "Policy", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = EthioRed)
+                                }
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(10.dp),
+                                color = Color.White,
+                                border = androidx.compose.foundation.BorderStroke(1.dp, OutlineVariantLight),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clickable { onNavigateToPolicyCenter(PolicyCenterTab.QUIZ) }
+                                    .testTag("home_policy_quiz_chip")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
+                                    horizontalArrangement = Arrangement.Center,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Icons.Default.Quiz, contentDescription = null, tint = EthioGold, modifier = Modifier.size(14.dp))
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(if (isAm) "ፈተና" else "Quiz", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = EthioGold)
+                                }
+                            }
+                        }
                     }
                 }
             }
