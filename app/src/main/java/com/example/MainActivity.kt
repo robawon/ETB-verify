@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
         val database = AppDatabase.getInstance(applicationContext)
         val scanRepository = ScanRepository(database.scanDao(), database.incidentDao())
         val intelligenceRepository = IntelligenceRepository()
+        val policyProgressStore = com.example.data.local.PolicyProgressStore(applicationContext)
         classifier = BanknoteClassifier(applicationContext)
         serialOcr = BanknoteSerialOcr()
 
@@ -75,6 +76,7 @@ class MainActivity : ComponentActivity() {
                             navController = navController,
                             scanRepo = scanRepository,
                             intelRepo = intelligenceRepository,
+                            policyProgressStore = policyProgressStore,
                             classifier = classifier,
                             serialOcr = serialOcr
                         )

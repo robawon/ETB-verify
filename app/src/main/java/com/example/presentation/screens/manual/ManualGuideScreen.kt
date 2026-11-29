@@ -32,7 +32,8 @@ import com.example.ui.theme.*
 @Composable
 fun ManualGuideScreen(
     onBackClick: () -> Unit,
-    onReportIncident: () -> Unit
+    onReportIncident: () -> Unit,
+    onOpenPolicyCenter: () -> Unit = {}
 ) {
     val langManager = LocalAppLanguage.current
     val isAm = langManager.isAmharic()
@@ -461,13 +462,34 @@ fun ManualGuideScreen(
                             shape = RoundedCornerShape(10.dp),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(44.dp)
+                                .height(48.dp)
                                 .testTag("guide_report_button")
                         ) {
                             Icon(Icons.Default.Report, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
                                 text = if (isAm) "አጠራጣሪ ብር ሪፖርት አድርግ (Report Incident)" else "Report Counterfeit Note",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 12.sp
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.height(8.dp))
+
+                        OutlinedButton(
+                            onClick = onOpenPolicyCenter,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(48.dp)
+                                .testTag("guide_policy_center_button")
+                        ) {
+                            Icon(Icons.Default.Policy, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = if (isAm) "የትምህርትና ፖሊሲ ማዕከልን ይክፈቱ" else "Open Learn & Policy Center",
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
                                 fontSize = 12.sp
