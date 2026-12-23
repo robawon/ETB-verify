@@ -1,135 +1,74 @@
 package com.example.ui.theme
 
-import android.content.Context
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Shapes
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.CompositionLocalProvider
-import androidx.compose.runtime.ReadOnlyComposable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
-import com.example.presentation.localization.LocalAppLanguage
 
-/**
- * Persistent Light / Dark Theme Manager accessible across the whole app.
- */
-class ThemeManager(context: Context? = null) {
-    private val prefs = context?.getSharedPreferences("etb_verify_prefs", Context.MODE_PRIVATE)
-
-    var isDark by mutableStateOf(prefs?.getBoolean(KEY_IS_DARK, true) ?: true)
-        private set
-
-    fun toggleTheme() {
-        setDarkTheme(!isDark)
-    }
-
-    fun setDarkTheme(dark: Boolean) {
-        isDark = dark
-        prefs?.edit()?.putBoolean(KEY_IS_DARK, dark)?.apply()
-    }
-
-    private companion object {
-        const val KEY_IS_DARK = "theme_is_dark"
-    }
-}
-
-val LocalAppTheme = staticCompositionLocalOf { ThemeManager(null) }
-
-object ETBTheme {
-    val colors: ETBColorTokens
-        @Composable
-        @ReadOnlyComposable
-        get() = LocalETBColors.current
-}
-
-private val ETBLightColorScheme = lightColorScheme(
-    primary = BrandLime,
-    onPrimary = BrandInk,
-    primaryContainer = BrandInk,
-    onPrimaryContainer = BrandWhite,
-    secondary = GenuineGreen,
-    onSecondary = BrandWhite,
-    secondaryContainer = GenuineBgLight,
-    onSecondaryContainer = GenuineGreen,
-    tertiary = SuspectRed,
-    onTertiary = BrandWhite,
-    tertiaryContainer = SuspectBgLight,
-    onTertiaryContainer = SuspectRed,
-    surface = BrandOffWhite,
-    onSurface = BrandInk,
-    surfaceVariant = CardSubtleLight,
-    onSurfaceVariant = MutedLight,
-    surfaceContainerLowest = CardLight,
-    surfaceContainerLow = CardSubtleLight,
-    surfaceContainer = CardSubtleLight,
-    surfaceContainerHigh = CardElevatedLight,
-    surfaceContainerHighest = HairlineLight,
+private val EthioLightColorScheme = lightColorScheme(
+    primary = EthioGreen,
+    onPrimary = OnEthioGreen,
+    primaryContainer = EthioGreenContainer,
+    onPrimaryContainer = OnEthioGreen,
+    secondary = EthioGold,
+    secondaryContainer = EthioGoldContainer,
+    onSecondaryContainer = OnEthioGoldContainer,
+    tertiary = EthioRed,
+    onTertiary = OnEthioRed,
+    tertiaryContainer = EthioRedContainer,
+    onTertiaryContainer = OnEthioRed,
+    surface = SurfaceLight,
+    onSurface = OnSurfaceLight,
+    surfaceVariant = SurfaceContainerHighest,
+    onSurfaceVariant = OnSurfaceVariantLight,
+    surfaceContainerLowest = SurfaceContainerLowest,
+    surfaceContainerLow = SurfaceContainerLow,
+    surfaceContainer = SurfaceContainer,
+    surfaceContainerHigh = SurfaceContainerHigh,
+    surfaceContainerHighest = SurfaceContainerHighest,
     outline = OutlineLight,
-    outlineVariant = HairlineLight,
-    background = BrandOffWhite,
-    onBackground = BrandInk,
-    error = SuspectRed,
-    onError = BrandWhite
+    outlineVariant = OutlineVariantLight,
+    background = SurfaceLight,
+    onBackground = OnSurfaceLight,
+    error = EthioRed,
+    onError = OnEthioRed
 )
 
-private val ETBDarkColorScheme = darkColorScheme(
-    primary = BrandLime,
-    onPrimary = BrandInk,
-    primaryContainer = CardElevatedDark,
-    onPrimaryContainer = OnSurfaceDark,
-    secondary = GenuineGreenBright,
-    onSecondary = BrandWhite,
-    secondaryContainer = GenuineBgDark,
-    onSecondaryContainer = GenuineGreenDark,
-    tertiary = SuspectRedDark,
-    onTertiary = BrandInk,
-    surface = BrandInkDeep,
+private val EthioDarkColorScheme = darkColorScheme(
+    primary = PrimaryDark,
+    onPrimary = OnSurfaceLight,
+    primaryContainer = EthioGreen,
+    onPrimaryContainer = OnEthioGreen,
+    secondary = SecondaryDark,
+    secondaryContainer = EthioGold,
+    tertiary = TertiaryDark,
+    surface = SurfaceDark,
     onSurface = OnSurfaceDark,
-    surfaceVariant = CardElevatedDark,
-    onSurfaceVariant = MutedDark,
-    surfaceContainerLowest = CardDark,
-    surfaceContainerLow = CardElevatedDark,
-    surfaceContainer = CardElevatedDark,
-    surfaceContainerHigh = CardHighestDark,
-    surfaceContainerHighest = HairlineDark,
-    outline = MutedDark,
-    outlineVariant = HairlineDark,
-    background = BrandInkDeep,
+    surfaceVariant = SurfaceContainerDark,
+    onSurfaceVariant = OnSurfaceVariantDark,
+    surfaceContainerLowest = SurfaceDark,
+    surfaceContainerLow = SurfaceContainerDark,
+    surfaceContainer = SurfaceContainerHighDark,
+    surfaceContainerHigh = SurfaceContainerHighDark,
+    surfaceContainerHighest = SurfaceContainerHighDark,
+    background = SurfaceDark,
     onBackground = OnSurfaceDark,
-    error = SuspectRedDark,
-    onError = BrandInk
-)
-
-val AppShapes = Shapes(
-    small = AppRadius.smallShape,
-    medium = AppRadius.mediumShape,
-    large = AppRadius.largeShape,
-    extraLarge = AppRadius.largeShape
+    error = EthioRed,
+    onError = OnEthioRed
 )
 
 @Composable
 fun ETBVerifyTheme(
-    darkTheme: Boolean = LocalAppTheme.current.isDark,
+    darkTheme: Boolean = isSystemInDarkTheme(),
     content: @Composable () -> Unit
 ) {
-    val isAm = LocalAppLanguage.current.isAmharic()
-    val colorScheme = if (darkTheme) ETBDarkColorScheme else ETBLightColorScheme
-    val etbColors = if (darkTheme) DarkETBColors else LightETBColors
-    val typography = buildAppTypography(isAmharic = isAm)
-
-    CompositionLocalProvider(LocalETBColors provides etbColors) {
-        MaterialTheme(
-            colorScheme = colorScheme,
-            typography = typography,
-            shapes = AppShapes,
-            content = content
-        )
-    }
+    val colorScheme = if (darkTheme) EthioDarkColorScheme else EthioLightColorScheme
+    MaterialTheme(
+        colorScheme = colorScheme,
+        typography = Typography,
+        content = content
+    )
 }
 
 @Composable

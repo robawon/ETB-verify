@@ -1,281 +1,108 @@
 {
   "entities": {
-    "UserProfile": {
-      "title": "UserProfile",
-      "description": "Authenticated user profile metadata owned exclusively by the signed-in user.",
+    "Office": {
+      "title": "Office",
+      "description": "A bank branch or city administration office created by the project owner.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the profile owner."
-        },
-        "displayName": {
-          "type": "string",
-          "description": "User display name shown inside the app."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the profile was created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the profile was last updated."
-        }
+        "name": { "type": "string", "description": "Display name of the bank or city office." },
+        "type": { "type": "string", "enum": ["bank", "city_admin"], "description": "Office role type." },
+        "city": { "type": "string", "description": "City name." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },
-      "required": [
-        "userId",
-        "displayName",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["name", "type", "city", "createdAt"]
     },
-    "ScanRecord": {
-      "title": "ScanRecord",
-      "description": "Private banknote inspection scan record synced for the authenticated user.",
+    "StaffProfile": {
+      "title": "StaffProfile",
+      "description": "Role, approval status, and office assignment for bank or city_admin staff and managers.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the scan owner."
-        },
-        "denomination": {
-          "type": "integer",
-          "description": "Banknote denomination in ETB (10, 50, 100, 200, or 0 for batch)."
-        },
-        "genuine": {
-          "type": "boolean",
-          "description": "Whether the banknote was classified as genuine."
-        },
-        "confidence": {
-          "type": "number",
-          "description": "Classifier confidence score between 0.0 and 1.0."
-        },
-        "serialNumber": {
-          "type": "string",
-          "description": "Detected or entered banknote serial number."
-        },
-        "latitude": {
-          "type": "number",
-          "description": "Latitude where the scan occurred."
-        },
-        "longitude": {
-          "type": "number",
-          "description": "Longitude where the scan occurred."
-        },
-        "locationName": {
-          "type": "string",
-          "description": "Human-readable area label for the scan."
-        },
-        "defectsSummary": {
-          "type": "string",
-          "description": "Summary of detected anomalies or notes."
-        },
-        "notes": {
-          "type": "string",
-          "description": "Optional user notes attached to the scan."
-        },
-        "localPhotoPath": {
-          "type": "string",
-          "description": "Optional device-local path to the saved scan photo on the originating device."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the scan record was created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the scan record was last updated."
-        }
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "fullName": { "type": "string", "description": "Staff member display name." },
+        "role": { "type": "string", "enum": ["bank", "city_admin"], "description": "Derived from offices/{officeId}.type." },
+        "level": { "type": "string", "enum": ["staff", "manager"], "description": "Always starts as staff on self-registration." },
+        "status": { "type": "string", "enum": ["pending", "active", "rejected"], "description": "Always starts as pending on self-registration." },
+        "officeId": { "type": "string", "description": "Reference to offices/{officeId}." },
+        "approvedBy": { "type": "string", "description": "Optional UID of approving manager or owner." },
+        "approvedAt": { "type": "string", "format": "date-time", "description": "Optional server timestamp of approval." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },
-      "required": [
-        "userId",
-        "denomination",
-        "genuine",
-        "confidence",
-        "serialNumber",
-        "latitude",
-        "longitude",
-        "locationName",
-        "defectsSummary",
-        "notes",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["userId", "fullName", "role", "level", "status", "officeId", "createdAt", "updatedAt"]
     },
-    "IncidentReport": {
-      "title": "IncidentReport",
-      "description": "Owner-only counterfeit incident report submitted by the authenticated user.",
+    "Report": {
+      "title": "Report",
+      "description": "A counterfeit banknote report routed from public reporter to bank office and city admin office.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the reporter."
-        },
-        "denomination": {
-          "type": "integer",
-          "description": "Reported note denomination in ETB (10, 50, 100, or 200)."
-        },
-        "serialNumber": {
-          "type": "string",
-          "description": "Reported banknote serial number."
-        },
-        "riskLevel": {
-          "type": "string",
-          "enum": [
-            "LOW",
-            "MEDIUM",
-            "HIGH"
-          ],
-          "description": "Severity level of the counterfeit report."
-        },
-        "subCity": {
-          "type": "string",
-          "description": "Sub-city or market district where the note was encountered."
-        },
-        "latitude": {
-          "type": "number",
-          "description": "Latitude coordinate for the report."
-        },
-        "longitude": {
-          "type": "number",
-          "description": "Longitude coordinate for the report."
-        },
-        "notes": {
-          "type": "string",
-          "description": "Private description and context for the report."
-        },
-        "anonymous": {
-          "type": "boolean",
-          "description": "Whether the reporter requested anonymity."
-        },
-        "dispatched": {
-          "type": "boolean",
-          "description": "Whether the report was marked dispatched locally/cloud."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the report was created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the report was last updated."
-        }
+        "reporterUid": { "type": "string", "description": "Firebase Auth UID of reporter." },
+        "denomination": { "type": "integer", "enum": [10, 50, 100, 200], "description": "ETB denomination." },
+        "serialNumber": { "type": "string", "description": "Serial number read via OCR or typed." },
+        "lat": { "type": "number", "description": "Optional GPS latitude." },
+        "lng": { "type": "number", "description": "Optional GPS longitude." },
+        "locationText": { "type": "string", "description": "Manual or descriptive location text." },
+        "notes": { "type": "string", "description": "Optional incident notes." },
+        "bankOfficeId": { "type": "string", "description": "Target bank office ID." },
+        "cityOfficeId": { "type": "string", "description": "Target city_admin office ID." },
+        "status": { "type": "string", "enum": ["submitted", "bank_verified", "investigating", "closed"], "description": "Workflow state." },
+        "bankOutcome": { "type": "string", "enum": ["pending", "genuine", "counterfeit"], "description": "Bank verification verdict." },
+        "bankNotes": { "type": "string", "description": "Notes recorded by bank office." },
+        "bankReviewedBy": { "type": "string", "description": "Optional UID of bank reviewer." },
+        "bankReviewedAt": { "type": "string", "format": "date-time", "description": "Optional timestamp of bank review." },
+        "cityNotes": { "type": "string", "description": "Notes recorded by city admin." },
+        "cityUpdatedBy": { "type": "string", "description": "Optional UID of city admin updater." },
+        "cityUpdatedAt": { "type": "string", "format": "date-time", "description": "Optional timestamp of city update." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
       },
-      "required": [
-        "userId",
-        "denomination",
-        "serialNumber",
-        "riskLevel",
-        "subCity",
-        "latitude",
-        "longitude",
-        "notes",
-        "anonymous",
-        "dispatched",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["reporterUid", "denomination", "serialNumber", "locationText", "notes", "bankOfficeId", "cityOfficeId", "status", "bankOutcome", "bankNotes", "cityNotes", "createdAt", "updatedAt"]
     },
-    "SharedAlert": {
-      "title": "SharedAlert",
-      "description": "PII-free community counterfeit warning shared across signed-in users for live hotspots and duplicate serial detection.",
+    "ReportLimit": {
+      "title": "ReportLimit",
+      "description": "Per-user spam throttle record updated atomically with each report submission.",
       "type": "object",
       "properties": {
-        "userId": {
-          "type": "string",
-          "description": "Firebase Auth UID of the alert creator for owner-only edit/delete."
-        },
-        "visibility": {
-          "type": "string",
-          "enum": [
-            "COMMUNITY"
-          ],
-          "description": "Explicit visibility marker required for community queries."
-        },
-        "denomination": {
-          "type": "integer",
-          "description": "Reported note denomination in ETB (10, 50, 100, or 200)."
-        },
-        "serialNumber": {
-          "type": "string",
-          "description": "Banknote serial number for duplicate-ring detection."
-        },
-        "subCity": {
-          "type": "string",
-          "description": "Sub-city or market district name."
-        },
-        "riskLevel": {
-          "type": "string",
-          "enum": [
-            "LOW",
-            "MEDIUM",
-            "HIGH"
-          ],
-          "description": "Risk severity for the community alert."
-        },
-        "latitude": {
-          "type": "number",
-          "description": "Approximate latitude for map clustering."
-        },
-        "longitude": {
-          "type": "number",
-          "description": "Approximate longitude for map clustering."
-        },
-        "createdAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the alert was created."
-        },
-        "updatedAt": {
-          "type": "string",
-          "format": "date-time",
-          "description": "Server timestamp when the alert was last updated."
-        }
+        "userId": { "type": "string", "description": "Firebase Auth UID matching document ID." },
+        "lastReportAt": { "type": "string", "format": "date-time", "description": "Server timestamp of latest report." },
+        "reportCount": { "type": "integer", "description": "Total submitted report count." }
       },
-      "required": [
-        "userId",
-        "visibility",
-        "denomination",
-        "serialNumber",
-        "subCity",
-        "riskLevel",
-        "latitude",
-        "longitude",
-        "createdAt",
-        "updatedAt"
-      ]
+      "required": ["userId", "lastReportAt", "reportCount"]
+    },
+    "CityAlert": {
+      "title": "CityAlert",
+      "description": "Public counterfeit warning published by a city_admin office.",
+      "type": "object",
+      "properties": {
+        "cityOfficeId": { "type": "string", "description": "Publishing city_admin office ID." },
+        "title": { "type": "string", "description": "Short alert headline." },
+        "message": { "type": "string", "description": "Alert details shown to the public." },
+        "severity": { "type": "string", "enum": ["info", "warning", "critical"], "description": "Severity level." },
+        "createdBy": { "type": "string", "description": "UID of publishing city_admin user." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())." }
+      },
+      "required": ["cityOfficeId", "title", "message", "severity", "createdBy", "createdAt"]
     }
   },
   "firestore": {
-    "/users/{userId}": {
-      "schema": {
-        "$ref": "#/entities/UserProfile"
-      },
-      "description": "Owner-only user profile document."
+    "/offices/{officeId}": {
+      "schema": { "$ref": "#/entities/Office" },
+      "description": "Publicly readable bank and city offices managed by owner admin."
     },
-    "/users/{userId}/scans/{scanId}": {
-      "schema": {
-        "$ref": "#/entities/ScanRecord"
-      },
-      "description": "Owner-only private scan history synced across devices."
+    "/staffProfiles/{userId}": {
+      "schema": { "$ref": "#/entities/StaffProfile" },
+      "description": "Staff/manager role, approval status, and office assignment."
     },
-    "/incident_reports/{reportId}": {
-      "schema": {
-        "$ref": "#/entities/IncidentReport"
-      },
-      "description": "Owner-only counterfeit incident reports."
+    "/reports/{reportId}": {
+      "schema": { "$ref": "#/entities/Report" },
+      "description": "Public counterfeit reports verified by bank and investigated by city admin."
     },
-    "/shared_alerts/{alertId}": {
-      "schema": {
-        "$ref": "#/entities/SharedAlert"
-      },
-      "description": "PII-free community counterfeit alerts visible to all authenticated users."
+    "/reportLimits/{userId}": {
+      "schema": { "$ref": "#/entities/ReportLimit" },
+      "description": "Per-user cooldown record enforcing 30-second report throttling."
+    },
+    "/cityAlerts/{alertId}": {
+      "schema": { "$ref": "#/entities/CityAlert" },
+      "description": "Public counterfeit alerts published by city_admin offices."
     }
   }
 }

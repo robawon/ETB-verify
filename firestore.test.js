@@ -1,265 +1,402 @@
-const { describe, it, before, after, beforeEach } = require('node:test');
-const fs = require('node:fs');
 const {
   initializeTestEnvironment,
-  assertSucceeds,
   assertFails,
-} = require('@firebase/rules-unit-testing');
-
-const PROJECT_ID = 'demo-no-project';
-const RULES = fs.readFileSync('firestore.rules', 'utf8');
-
-const pastNow = () => new Date(Date.now() - 1000);
-const futureDate = () => new Date(Date.now() + 60_000 * 60);
-
-const validProfile = (uid) => ({
-  userId: uid,
-  displayName: 'Abebe Bekele',
-  createdAt: pastNow(),
-  updatedAt: pastNow(),
-});
-
-const validScan = (uid, overrides = {}) => ({
-  userId: uid,
-  denomination: 200,
-  genuine: false,
-  confidence: 0.92,
-  serialNumber: 'BD1029384',
-  latitude: 9.0345,
-  longitude: 38.7360,
-  locationName: 'Merkato',
-  defectsSummary: 'Blurred watermark',
-  notes: 'Checked under bright light',
-  createdAt: pastNow(),
-  updatedAt: pastNow(),
-  ...overrides,
-});
-
-const validIncident = (uid, overrides = {}) => ({
-  userId: uid,
-  denomination: 200,
-  serialNumber: 'BD1029384',
-  riskLevel: 'HIGH',
-  subCity: 'Addis Ketema',
-  latitude: 9.0345,
-  longitude: 38.7360,
-  notes: 'Received at market stall',
-  anonymous: true,
-  dispatched: true,
-  createdAt: pastNow(),
-  updatedAt: pastNow(),
-  ...overrides,
-});
-
-const validSharedAlert = (uid, overrides = {}) => ({
-  userId: uid,
-  visibility: 'COMMUNITY',
-  denomination: 200,
-  serialNumber: 'BD1029384',
-  subCity: 'Addis Ketema',
-  riskLevel: 'HIGH',
-  latitude: 9.0345,
-  longitude: 38.7360,
-  createdAt: pastNow(),
-  updatedAt: pastNow(),
-  ...overrides,
-});
+  assertSucceeds,
+} = require("@firebase/rules-unit-testing");
+const { test, before, after, beforeEach } = require("node:test");
+const fs = require("node:fs");
 
 let testEnv;
+const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
+const [emulatorHost, emulatorPortStr] = (
+  process.env.FIRESTORE_EMULATOR_HOST || "127.0.0.1:8085"
+).split(":");
+const emulatorPort = parseInt(emulatorPortStr, 10);
 
-describe('ETB Verify Firestore Security Rules', () => {
-  before(async () => {
-    testEnv = await initializeTestEnvironment({
-      projectId: PROJECT_ID,
-      firestore: {
-        rules: RULES,
-        host: '127.0.0.1',
-        port: 8085,
-      },
+const OWNER_UID = "owner_uid";
+const OWNER_EMAIL = "fenetiteshome70@gmail.com";
+const BANK_MGR_UID = "bank_mgr_1";
+const BANK_STAFF_UID = "bank_staff_1";
+const OTHER_BANK_MGR_UID = "bank_mgr_2";
+const CITY_STAFF_UID = "city_staff_1";
+const PUBLIC_UID = "public_user_1";
+
+const BANK_OFFICE_ID = "bank_merkato";
+const OTHER_BANK_OFFICE_ID = "bank_bole";
+const CITY_OFFICE_ID = "city_addis";
+
+const pastDate = (msAgo = 5000) => new Date(Date.now() - msAgo);
+
+async function seedOfficesAndManagers() {
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    const t = pastDate(120000);
+    await db.collection("offices").doc(BANK_OFFICE_ID).set({
+      name: "CBE Merkato",
+      type: "bank",
+      city: "Addis Ababa",
+      createdAt: t,
+    });
+    await db.collection("offices").doc(OTHER_BANK_OFFICE_ID).set({
+      name: "CBE Bole",
+      type: "bank",
+      city: "Addis Ababa",
+      createdAt: t,
+    });
+    await db.collection("offices").doc(CITY_OFFICE_ID).set({
+      name: "Addis Ababa City Admin",
+      type: "city_admin",
+      city: "Addis Ababa",
+      createdAt: t,
+    });
+    await db.collection("staffProfiles").doc(BANK_MGR_UID).set({
+      userId: BANK_MGR_UID,
+      fullName: "Merkato Manager",
+      role: "bank",
+      level: "manager",
+      status: "active",
+      officeId: BANK_OFFICE_ID,
+      createdAt: t,
+      updatedAt: t,
+    });
+    await db.collection("staffProfiles").doc(OTHER_BANK_MGR_UID).set({
+      userId: OTHER_BANK_MGR_UID,
+      fullName: "Bole Manager",
+      role: "bank",
+      level: "manager",
+      status: "active",
+      officeId: OTHER_BANK_OFFICE_ID,
+      createdAt: t,
+      updatedAt: t,
+    });
+    await db.collection("staffProfiles").doc(CITY_STAFF_UID).set({
+      userId: CITY_STAFF_UID,
+      fullName: "City Officer",
+      role: "city_admin",
+      level: "staff",
+      status: "active",
+      officeId: CITY_OFFICE_ID,
+      createdAt: t,
+      updatedAt: t,
     });
   });
+}
 
-  after(async () => {
-    await testEnv.cleanup();
+before(async () => {
+  const rules = fs.readFileSync("./firestore.rules", "utf8");
+  testEnv = await initializeTestEnvironment({
+    projectId: PROJECT_ID,
+    firestore: {
+      rules,
+      host: emulatorHost,
+      port: emulatorPort,
+    },
   });
+});
 
-  beforeEach(async () => {
+after(async () => {
+  if (testEnv) await testEnv.cleanup();
+});
+
+beforeEach(async () => {
+  if (testEnv) {
     await testEnv.clearFirestore();
+    await seedOfficesAndManagers();
+  }
+});
+
+test("Public can read offices and cityAlerts but cannot create offices", async () => {
+  const unauth = testEnv.unauthenticatedContext().firestore();
+  await assertSucceeds(unauth.collection("offices").get());
+  await assertSucceeds(unauth.collection("cityAlerts").get());
+  await assertFails(
+    unauth.collection("offices").doc("fake_office").set({
+      name: "Fake Bank",
+      type: "bank",
+      city: "Addis Ababa",
+      createdAt: pastDate(),
+    })
+  );
+});
+
+test("Unverified owner email cannot create offices; verified owner can", async () => {
+  const spoofedOwner = testEnv
+    .authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: false })
+    .firestore();
+  await assertFails(
+    spoofedOwner.collection("offices").doc("new_bank").set({
+      name: "Spoof Bank",
+      type: "bank",
+      city: "Addis Ababa",
+      createdAt: pastDate(),
+    })
+  );
+
+  const verifiedOwner = testEnv
+    .authenticatedContext(OWNER_UID, { email: OWNER_EMAIL, email_verified: true })
+    .firestore();
+  await assertSucceeds(
+    verifiedOwner.collection("offices").doc("new_bank").set({
+      name: "Verified Bank",
+      type: "bank",
+      city: "Addis Ababa",
+      createdAt: pastDate(),
+    })
+  );
+});
+
+test("Staff registration forces staff + pending + office-derived role; no self-approval", async () => {
+  const staffDb = testEnv.authenticatedContext(BANK_STAFF_UID).firestore();
+  const t = pastDate();
+
+  // Cannot self-assign manager or active
+  await assertFails(
+    staffDb.collection("staffProfiles").doc(BANK_STAFF_UID).set({
+      userId: BANK_STAFF_UID,
+      fullName: "New Teller",
+      role: "bank",
+      level: "manager",
+      status: "pending",
+      officeId: BANK_OFFICE_ID,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+  await assertFails(
+    staffDb.collection("staffProfiles").doc(BANK_STAFF_UID).set({
+      userId: BANK_STAFF_UID,
+      fullName: "New Teller",
+      role: "city_admin", // mismatched office type!
+      level: "staff",
+      status: "pending",
+      officeId: BANK_OFFICE_ID,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Valid pending staff signup
+  await assertSucceeds(
+    staffDb.collection("staffProfiles").doc(BANK_STAFF_UID).set({
+      userId: BANK_STAFF_UID,
+      fullName: "New Teller",
+      role: "bank",
+      level: "staff",
+      status: "pending",
+      officeId: BANK_OFFICE_ID,
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Cannot self-approve
+  await assertFails(
+    staffDb.collection("staffProfiles").doc(BANK_STAFF_UID).update({
+      status: "active",
+      approvedBy: BANK_STAFF_UID,
+      approvedAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Manager from ANOTHER office cannot approve
+  const otherMgrDb = testEnv.authenticatedContext(OTHER_BANK_MGR_UID).firestore();
+  await assertFails(
+    otherMgrDb.collection("staffProfiles").doc(BANK_STAFF_UID).update({
+      status: "active",
+      approvedBy: OTHER_BANK_MGR_UID,
+      approvedAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+
+  // Manager of the SAME office can list pending staff and approve
+  const mgrDb = testEnv.authenticatedContext(BANK_MGR_UID).firestore();
+  await assertSucceeds(
+    mgrDb
+      .collection("staffProfiles")
+      .where("officeId", "==", BANK_OFFICE_ID)
+      .where("status", "==", "pending")
+      .get()
+  );
+  await assertSucceeds(
+    mgrDb.collection("staffProfiles").doc(BANK_STAFF_UID).update({
+      status: "active",
+      approvedBy: BANK_MGR_UID,
+      approvedAt: pastDate(1000),
+      updatedAt: pastDate(1000),
+    })
+  );
+});
+
+test("Public report batch enforces cooldown and bank/city workflow transitions", async () => {
+  const publicDb = testEnv.authenticatedContext(PUBLIC_UID).firestore();
+  const t = pastDate();
+
+  // Direct create without atomic reportLimits batch fails
+  await assertFails(
+    publicDb.collection("reports").doc("rep_no_limit").set({
+      reporterUid: PUBLIC_UID,
+      denomination: 200,
+      serialNumber: "AB123456",
+      locationText: "Merkato",
+      notes: "Suspected note",
+      bankOfficeId: BANK_OFFICE_ID,
+      cityOfficeId: CITY_OFFICE_ID,
+      status: "submitted",
+      bankOutcome: "pending",
+      bankNotes: "",
+      cityNotes: "",
+      createdAt: t,
+      updatedAt: t,
+    })
+  );
+
+  // Atomic batch write succeeds
+  const batch1 = publicDb.batch();
+  batch1.set(publicDb.collection("reportLimits").doc(PUBLIC_UID), {
+    userId: PUBLIC_UID,
+    lastReportAt: t,
+    reportCount: 1,
   });
-
-  it('denies unauthenticated reads and writes across all collections', async () => {
-    const unauth = testEnv.unauthenticatedContext().firestore();
-    await assertFails(unauth.collection('users').doc('alice').get());
-    await assertFails(unauth.collection('users').doc('alice').set(validProfile('alice')));
-    await assertFails(unauth.collection('users').doc('alice').collection('scans').get());
-    await assertFails(unauth.collection('incident_reports').where('userId', '==', 'alice').get());
-    await assertFails(unauth.collection('shared_alerts').where('visibility', '==', 'COMMUNITY').get());
+  batch1.set(publicDb.collection("reports").doc("rep_1"), {
+    reporterUid: PUBLIC_UID,
+    denomination: 200,
+    serialNumber: "AB123456",
+    locationText: "Merkato",
+    notes: "Suspected note",
+    bankOfficeId: BANK_OFFICE_ID,
+    cityOfficeId: CITY_OFFICE_ID,
+    status: "submitted",
+    bankOutcome: "pending",
+    bankNotes: "",
+    cityNotes: "",
+    createdAt: t,
+    updatedAt: t,
   });
+  await assertSucceeds(batch1.commit());
 
-  it('allows owner to create, get, and update their profile while blocking cross-user access and list', async () => {
-    const alice = testEnv.authenticatedContext('alice').firestore();
-    const bob = testEnv.authenticatedContext('bob').firestore();
-
-    await assertSucceeds(alice.collection('users').doc('alice').set(validProfile('alice')));
-    await assertSucceeds(alice.collection('users').doc('alice').get());
-    await assertFails(alice.collection('users').get());
-
-    // Partial update allowed fields only
-    await assertSucceeds(
-      alice.collection('users').doc('alice').update({
-        displayName: 'Abebe B.',
-        updatedAt: pastNow(),
-      })
-    );
-
-    // Reject immutable createdAt modification
-    await assertFails(
-      alice.collection('users').doc('alice').update({
-        createdAt: pastNow(),
-        updatedAt: pastNow(),
-      })
-    );
-
-    // Cross-user blocked
-    await assertFails(bob.collection('users').doc('alice').get());
-    await assertFails(bob.collection('users').doc('alice').update({ displayName: 'Mallory', updatedAt: pastNow() }));
-    await assertFails(bob.collection('users').doc('alice').delete());
-
-    // Reject ghost fields and future timestamp
-    await assertFails(
-      bob.collection('users').doc('bob').set({ ...validProfile('bob'), role: 'admin' })
-    );
-    await assertFails(
-      bob.collection('users').doc('bob').set({ ...validProfile('bob'), createdAt: futureDate() })
-    );
+  // Immediate second report within 30s fails
+  const batch2 = publicDb.batch();
+  batch2.update(publicDb.collection("reportLimits").doc(PUBLIC_UID), {
+    lastReportAt: pastDate(1000),
+    reportCount: 2,
   });
-
-  it('enforces owner isolation, optional localPhotoPath, and bounds on /users/{uid}/scans', async () => {
-    const alice = testEnv.authenticatedContext('alice').firestore();
-    const bob = testEnv.authenticatedContext('bob').firestore();
-
-    // Create without optional localPhotoPath
-    await assertSucceeds(
-      alice.collection('users').doc('alice').collection('scans').doc('scan_1').set(validScan('alice'))
-    );
-    // Create with optional localPhotoPath
-    await assertSucceeds(
-      alice
-        .collection('users')
-        .doc('alice')
-        .collection('scans')
-        .doc('scan_2')
-        .set(validScan('alice', { localPhotoPath: '/data/user/0/com.example/files/scan_photos/a.jpg' }))
-    );
-
-    // Owner list & get succeed
-    await assertSucceeds(alice.collection('users').doc('alice').collection('scans').get());
-    await assertSucceeds(alice.collection('users').doc('alice').collection('scans').doc('scan_1').get());
-
-    // Cross-user read/list/write/delete denied
-    await assertFails(bob.collection('users').doc('alice').collection('scans').get());
-    await assertFails(bob.collection('users').doc('alice').collection('scans').doc('scan_1').get());
-    await assertFails(bob.collection('users').doc('alice').collection('scans').doc('scan_1').delete());
-
-    // Invalid confidence / denomination / ghost field / oversized string rejected
-    await assertFails(
-      alice.collection('users').doc('alice').collection('scans').doc('bad_conf').set(validScan('alice', { confidence: 1.5 }))
-    );
-    await assertFails(
-      alice.collection('users').doc('alice').collection('scans').doc('bad_denom').set(validScan('alice', { denomination: 999 }))
-    );
-    await assertFails(
-      alice.collection('users').doc('alice').collection('scans').doc('bad_field').set(validScan('alice', { id: 'scan_x' }))
-    );
-    await assertFails(
-      alice
-        .collection('users')
-        .doc('alice')
-        .collection('scans')
-        .doc('bad_serial')
-        .set(validScan('alice', { serialNumber: 'A'.repeat(65) }))
-    );
-
-    // Partial update & delete
-    await assertSucceeds(
-      alice.collection('users').doc('alice').collection('scans').doc('scan_1').update({
-        notes: 'Verified counterfeit with UV lamp',
-        updatedAt: pastNow(),
-      })
-    );
-    await assertSucceeds(
-      alice.collection('users').doc('alice').collection('scans').doc('scan_1').delete()
-    );
+  batch2.set(publicDb.collection("reports").doc("rep_2"), {
+    reporterUid: PUBLIC_UID,
+    denomination: 100,
+    serialNumber: "CD999999",
+    locationText: "Merkato",
+    notes: "Spam",
+    bankOfficeId: BANK_OFFICE_ID,
+    cityOfficeId: CITY_OFFICE_ID,
+    status: "submitted",
+    bankOutcome: "pending",
+    bankNotes: "",
+    cityNotes: "",
+    createdAt: pastDate(1000),
+    updatedAt: pastDate(1000),
   });
+  await assertFails(batch2.commit());
 
-  it('requires userId filter on incident_reports list and keeps reports owner-only', async () => {
-    const alice = testEnv.authenticatedContext('alice').firestore();
-    const bob = testEnv.authenticatedContext('bob').firestore();
+  // City admin cannot skip bank verification
+  const cityDb = testEnv.authenticatedContext(CITY_STAFF_UID).firestore();
+  await assertFails(
+    cityDb.collection("reports").doc("rep_1").update({
+      status: "investigating",
+      cityNotes: "Skipping bank",
+      cityUpdatedBy: CITY_STAFF_UID,
+      cityUpdatedAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
 
-    await assertSucceeds(
-      alice.collection('incident_reports').doc('rpt_1').set(validIncident('alice'))
-    );
-    await assertFails(
-      alice.collection('incident_reports').doc('rpt_spoof').set(validIncident('bob'))
-    );
+  // Wrong bank cannot verify
+  const otherBankDb = testEnv.authenticatedContext(OTHER_BANK_MGR_UID).firestore();
+  await assertFails(
+    otherBankDb.collection("reports").doc("rep_1").update({
+      status: "bank_verified",
+      bankOutcome: "counterfeit",
+      bankNotes: "Wrong branch",
+      bankReviewedBy: OTHER_BANK_MGR_UID,
+      bankReviewedAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
 
-    // Unfiltered list denied even for signed-in user
-    await assertFails(alice.collection('incident_reports').get());
+  // Assigned bank marks counterfeit -> bank_verified
+  const bankDb = testEnv.authenticatedContext(BANK_MGR_UID).firestore();
+  await assertSucceeds(
+    bankDb.collection("reports").where("bankOfficeId", "==", BANK_OFFICE_ID).get()
+  );
+  await assertSucceeds(
+    bankDb.collection("reports").doc("rep_1").update({
+      status: "bank_verified",
+      bankOutcome: "counterfeit",
+      bankNotes: "Confirmed fake watermark",
+      bankReviewedBy: BANK_MGR_UID,
+      bankReviewedAt: pastDate(500),
+      updatedAt: pastDate(500),
+    })
+  );
 
-    // Filtered owner query succeeds
-    await assertSucceeds(
-      alice.collection('incident_reports').where('userId', '==', 'alice').get()
-    );
+  // City admin investigates and closes
+  await assertSucceeds(
+    cityDb.collection("reports").where("cityOfficeId", "==", CITY_OFFICE_ID).get()
+  );
+  await assertSucceeds(
+    cityDb.collection("reports").doc("rep_1").update({
+      status: "investigating",
+      cityNotes: "Assigned inspector",
+      cityUpdatedBy: CITY_STAFF_UID,
+      cityUpdatedAt: pastDate(400),
+      updatedAt: pastDate(400),
+    })
+  );
+  await assertSucceeds(
+    cityDb.collection("reports").doc("rep_1").update({
+      status: "closed",
+      cityNotes: "Case resolved",
+      cityUpdatedBy: CITY_STAFF_UID,
+      cityUpdatedAt: pastDate(300),
+      updatedAt: pastDate(300),
+    })
+  );
 
-    // Cross-user query/get/delete denied
-    await assertFails(bob.collection('incident_reports').where('userId', '==', 'alice').get());
-    await assertFails(bob.collection('incident_reports').doc('rpt_1').get());
-    await assertFails(bob.collection('incident_reports').doc('rpt_1').delete());
+  // Terminal lock: cannot reopen closed report
+  await assertFails(
+    cityDb.collection("reports").doc("rep_1").update({
+      status: "investigating",
+      cityNotes: "Reopen",
+      cityUpdatedBy: CITY_STAFF_UID,
+      cityUpdatedAt: pastDate(100),
+      updatedAt: pastDate(100),
+    })
+  );
+});
 
-    // Invalid riskLevel rejected
-    await assertFails(
-      alice.collection('incident_reports').doc('rpt_bad_risk').set(validIncident('alice', { riskLevel: 'EXTREME' }))
-    );
-  });
+test("City admin can publish public alert; bank user cannot", async () => {
+  const cityDb = testEnv.authenticatedContext(CITY_STAFF_UID).firestore();
+  await assertSucceeds(
+    cityDb.collection("cityAlerts").doc("alert_1").set({
+      cityOfficeId: CITY_OFFICE_ID,
+      title: "Fake 200 ETB warning",
+      message: "Check the watermark and security thread around Merkato.",
+      severity: "critical",
+      createdBy: CITY_STAFF_UID,
+      createdAt: pastDate(),
+    })
+  );
 
-  it('allows community query on shared_alerts, forbids PII fields, and restricts mutation to owner', async () => {
-    const alice = testEnv.authenticatedContext('alice').firestore();
-    const bob = testEnv.authenticatedContext('bob').firestore();
-
-    await assertSucceeds(
-      alice.collection('shared_alerts').doc('alt_1').set(validSharedAlert('alice'))
-    );
-
-    // PII fields (notes, email, displayName) must be rejected
-    await assertFails(
-      alice.collection('shared_alerts').doc('alt_pii').set({ ...validSharedAlert('alice'), notes: 'my phone 0911...' })
-    );
-    await assertFails(
-      alice.collection('shared_alerts').doc('alt_email').set({ ...validSharedAlert('alice'), email: 'a@b.com' })
-    );
-
-    // Non-COMMUNITY visibility rejected
-    await assertFails(
-      alice.collection('shared_alerts').doc('alt_priv').set(validSharedAlert('alice', { visibility: 'PRIVATE' }))
-    );
-
-    // Unfiltered list denied; filtered COMMUNITY list succeeds for Bob too
-    await assertFails(bob.collection('shared_alerts').get());
-    await assertSucceeds(
-      bob.collection('shared_alerts').where('visibility', '==', 'COMMUNITY').get()
-    );
-    await assertSucceeds(bob.collection('shared_alerts').doc('alt_1').get());
-
-    // Bob cannot update or delete Alice's alert
-    await assertFails(
-      bob.collection('shared_alerts').doc('alt_1').update({ riskLevel: 'LOW', updatedAt: pastNow() })
-    );
-    await assertFails(bob.collection('shared_alerts').doc('alt_1').delete());
-
-    // Alice can update and delete her alert
-    await assertSucceeds(
-      alice.collection('shared_alerts').doc('alt_1').update({ riskLevel: 'MEDIUM', updatedAt: pastNow() })
-    );
-    await assertSucceeds(alice.collection('shared_alerts').doc('alt_1').delete());
-  });
+  const bankDb = testEnv.authenticatedContext(BANK_MGR_UID).firestore();
+  await assertFails(
+    bankDb.collection("cityAlerts").doc("alert_2").set({
+      cityOfficeId: CITY_OFFICE_ID,
+      title: "Unauthorized alert",
+      message: "Should be blocked by rules.",
+      severity: "warning",
+      createdBy: BANK_MGR_UID,
+      createdAt: pastDate(),
+    })
+  );
 });

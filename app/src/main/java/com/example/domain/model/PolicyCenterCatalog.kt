@@ -106,12 +106,12 @@ object PolicyCenterCatalog {
             summaryEn = "Backlighting reveals embedded multi-tone watermarks and alignment marks that photocopiers cannot reproduce.",
             summaryAm = "ኖቱን ወደ ብርሃን ሲይዙ በፎቶኮፒ ሊሰሩ የማይችሉ የውሃ ምልክቶችና የመስመር ግጥምጥሞሾች ይታያሉ።",
             checkPointsEn = listOf(
-                "Look for the multi-tone portrait watermark and bright electrotype denomination (200 / 100).",
+                "Look for the multi-tone portrait watermark and bright electrotype denomination (200 / 100 / 50 / 10).",
                 "Verify the embedded security thread forms a continuous dark line with micro-printed 'ETB' when held to light.",
                 "Check the see-through registration emblem: front and back fragments align into a complete numeral."
             ),
             checkPointsAm = listOf(
-                "ብርሃን ሲያልፍበት የሚታየውን የውሃ ምልክትና ደማቅ የብር መጠን ቁጥር (200 / 100) ያረጋግጡ።",
+                "ብርሃን ሲያልፍበት የሚታየውን የውሃ ምልክትና ደማቅ የብር መጠን ቁጥር (200 / 100 / 50 / 10) ያረጋግጡ።",
                 "በውስጡ ያለው የደህንነት ክር ወደ ብርሃን ሲያዝ ቀጣይነት ያለው ጥቁር መስመርና 'ETB' ጽሑፍ ያሳያል።",
                 "የፊትና የኋላ ግማሽ ቁጥሮች ወደ ብርሃን ሲታዩ ሙሉ ቁጥር መሆናቸውን ያረጋግጡ።"
             )
@@ -156,6 +156,24 @@ object PolicyCenterCatalog {
             frontMotifAm = "ታሪካዊ ግንብ እና የአባይ ፏፏቴ",
             tactileMarkEn = "4 raised edge bars (2 pairs) for tactile ID",
             tactileMarkAm = "4 ከፍ ያሉ የዳሰሳ መስመሮች በጠርዙ ላይ"
+        ),
+        DenominationBrief(
+            denom = 50,
+            colorNameEn = "Red-Orange",
+            colorNameAm = "ቀይ-ብርቱካናማ",
+            frontMotifEn = "Agricultural Tractor & Industrial Progress",
+            frontMotifAm = "የግብርና ትራክተር እና የኢንዱስትሪ እድገት",
+            tactileMarkEn = "2 raised edge bars for tactile ID",
+            tactileMarkAm = "2 ከፍ ያሉ የዳሰሳ መስመሮች በጠርዙ ላይ"
+        ),
+        DenominationBrief(
+            denom = 10,
+            colorNameEn = "Emerald Green",
+            colorNameAm = "አረንጓዴ",
+            frontMotifEn = "Camel Caravan & Coffee Harvest",
+            frontMotifAm = "የግመል ቅፍለት እና የቡና ምርት",
+            tactileMarkEn = "Single distinct raised edge mark",
+            tactileMarkAm = "1 ከፍ ያለ የዳሰሳ ምልክት በጠርዙ ላይ"
         )
     )
 
@@ -183,8 +201,8 @@ object PolicyCenterCatalog {
         ),
         HandlingHabitItem(
             id = "habit_old_series",
-            titleEn = "Reject demonetized pre-2020 old series notes",
-            titleAm = "ከ2013 ዓ.ም በፊት የነበሩና የተሰረዙ የቀድሞ ኖቶችን አይቀበሉ",
+            titleEn = "Reject demonetized pre-2020 10, 50, and 100 ETB notes",
+            titleAm = "ከ2013 ዓ.ም በፊት የነበሩና የተሰረዙ የ10፣ 50 እና 100 ብር ኖቶችን አይቀበሉ",
             detailEn = "Per National Bank of Ethiopia reform, withdrawn legacy notes are no longer legal tender.",
             detailAm = "በኢትዮጵያ ብሔራዊ ባንክ መመሪያ መሰረት የቀድሞዎቹ ኖቶች ሕጋዊ መገበያያ አይደሉም።"
         )
@@ -430,7 +448,7 @@ object PolicyCenterCatalog {
                 "በጀርባው ላይ የታተመ QR ኮድ"
             ),
             correctIndex = 0,
-            explanationEn = "Series 2020 ETB denominations feature distinct raised edge bar counts (200 ETB = 6 bars, 100 ETB = 4 bars).",
+            explanationEn = "Series 2020 ETB denominations feature distinct raised edge bar counts (200 ETB = 6 bars, 100 ETB = 4 bars, 50 ETB = 2 bars).",
             explanationAm = "የ2013/2020 የብር ኖቶች በጠርዛቸው ላይ የተለያየ ብዛት ያላቸው ከፍ ያሉ የዳሰሳ መስመሮች አሏቸው (200 ብር = 6 መስመሮች)።",
             referenceTag = "Tactile Accessibility"
         ),

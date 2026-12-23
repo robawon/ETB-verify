@@ -1,41 +1,41 @@
 {
   "project_info": {
-    "project_number": "515007172605",
-    "project_id": "gen-lang-client-0741580975",
-    "storage_bucket": "gen-lang-client-0741580975.firebasestorage.app"
+    "project_number": "1057293934112",
+    "project_id": "gen-lang-client-0875227455",
+    "storage_bucket": "gen-lang-client-0875227455.firebasestorage.app"
   },
   "client": [
     {
       "client_info": {
-        "mobilesdk_app_id": "1:515007172605:android:ca9893d587a94eeade5394",
+        "mobilesdk_app_id": "1:1057293934112:android:73c5fd716bb771e1486645",
         "android_client_info": {
           "package_name": "com.aistudio.counterwatch.etbcv"
         }
       },
       "oauth_client": [
         {
-          "client_id": "515007172605-kgedo809o85qjrmkcj8tbclabru7up4f.apps.googleusercontent.com",
+          "client_id": "1057293934112-4j20j9284ptrvjje69id408ssggkgh88.apps.googleusercontent.com",
           "client_type": 1,
           "android_info": {
             "package_name": "com.aistudio.counterwatch.etbcv",
-            "certificate_hash": "6cd1fe99697c5ca27b7c564229c5360a49d02953"
+            "certificate_hash": "5e3767659975551d140a4e38c58397e908c6feff"
           }
         },
         {
-          "client_id": "515007172605-gihfo0a5t2enfd03qagdlsna1lchifv3.apps.googleusercontent.com",
+          "client_id": "1057293934112-dfdq7r8vkqp0tq87rursh3f2ags9ishk.apps.googleusercontent.com",
           "client_type": 3
         }
       ],
       "api_key": [
         {
-          "current_key": "AIzaSyCRXxXNgmk9Vu3G_ULAW0b4Y7myz_gbTNM"
+          "current_key": "AIzaSyCyVU_dFul5telkKa_CgAynYg2SXdRZw0Q"
         }
       ],
       "services": {
         "appinvite_service": {
           "other_platform_oauth_client": [
             {
-              "client_id": "515007172605-gihfo0a5t2enfd03qagdlsna1lchifv3.apps.googleusercontent.com",
+              "client_id": "1057293934112-dfdq7r8vkqp0tq87rursh3f2ags9ishk.apps.googleusercontent.com",
               "client_type": 3
             }
           ]

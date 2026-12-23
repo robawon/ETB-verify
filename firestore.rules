@@ -3,9 +3,16 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Global default-deny catch-all
+    // Global safety net: default deny everything
     match /{document=**} {
       allow read, write: if false;
+    }
+
+    // ------------------------------------------------------------------------
+    // Helpers
+    // ------------------------------------------------------------------------
+    function isSignedIn() {
+      return request.auth != null;
     }
 
     function incoming() {
@@ -16,213 +23,358 @@ service cloud.firestore {
       return resource.data;
     }
 
-    function isSignedIn() {
-      return request.auth != null && request.auth.uid != null;
-    }
-
-    function isOwner(userId) {
-      return isSignedIn() && request.auth.uid == userId;
-    }
-
     function isValidId(id) {
-      return id is string &&
-             id.size() >= 1 &&
-             id.size() <= 128 &&
-             id.matches('^[a-zA-Z0-9._-]+$');
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
-    function isValidPastOrNowTimestamp(ts) {
+    function isValidTimestamp(ts) {
       return ts is timestamp && ts <= request.time;
     }
 
-    function isValidDenomination(denom, allowZero) {
-      return denom is int && (
-        denom == 10 ||
-        denom == 50 ||
-        denom == 100 ||
-        denom == 200 ||
-        (allowZero && denom == 0)
+    // Owner bootstrap admin (verified email check prevents spoofing)
+    function isOwnerAdmin() {
+      return isSignedIn()
+        && request.auth.token.email == 'fenetiteshome70@gmail.com'
+        && request.auth.token.email_verified == true;
+    }
+
+    function officeDoc(officeId) {
+      return get(/databases/$(database)/documents/offices/$(officeId));
+    }
+
+    function officeExistsWithType(officeId, expectedType) {
+      return isValidId(officeId)
+        && exists(/databases/$(database)/documents/offices/$(officeId))
+        && officeDoc(officeId).data.type == expectedType;
+    }
+
+    function hasOwnStaffProfile() {
+      return exists(/databases/$(database)/documents/staffProfiles/$(request.auth.uid));
+    }
+
+    function ownStaffProfile() {
+      return get(/databases/$(database)/documents/staffProfiles/$(request.auth.uid)).data;
+    }
+
+    function isActiveMemberOf(officeId, expectedRole) {
+      return isSignedIn()
+        && hasOwnStaffProfile()
+        && ownStaffProfile().status == 'active'
+        && ownStaffProfile().officeId == officeId
+        && ownStaffProfile().role == expectedRole;
+    }
+
+    function isActiveManagerOf(officeId) {
+      return isSignedIn()
+        && hasOwnStaffProfile()
+        && ownStaffProfile().status == 'active'
+        && ownStaffProfile().level == 'manager'
+        && ownStaffProfile().officeId == officeId;
+    }
+
+    // ------------------------------------------------------------------------
+    // Validation Blueprints (called on both create and update)
+    // ------------------------------------------------------------------------
+    function isValidOffice(data) {
+      return data.keys().hasAll(['name', 'type', 'city', 'createdAt'])
+        && data.keys().hasOnly(['name', 'type', 'city', 'createdAt'])
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.type in ['bank', 'city_admin']
+        && data.city is string && data.city.size() >= 2 && data.city.size() <= 80
+        && isValidTimestamp(data.createdAt);
+    }
+
+    function isValidStaffProfile(data) {
+      return data.keys().hasAll(['userId', 'fullName', 'role', 'level', 'status', 'officeId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['userId', 'fullName', 'role', 'level', 'status', 'officeId', 'approvedBy', 'approvedAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.userId)
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.role in ['bank', 'city_admin']
+        && data.level in ['staff', 'manager']
+        && data.status in ['pending', 'active', 'rejected']
+        && isValidId(data.officeId)
+        && (!('approvedBy' in data) || isValidId(data.approvedBy))
+        && (!('approvedAt' in data) || isValidTimestamp(data.approvedAt))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReport(data) {
+      return data.keys().hasAll([
+          'reporterUid', 'denomination', 'serialNumber', 'locationText', 'notes',
+          'bankOfficeId', 'cityOfficeId', 'status', 'bankOutcome',
+          'bankNotes', 'cityNotes', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'reporterUid', 'denomination', 'serialNumber', 'lat', 'lng', 'locationText', 'notes',
+          'bankOfficeId', 'cityOfficeId', 'status', 'bankOutcome',
+          'bankNotes', 'bankReviewedBy', 'bankReviewedAt',
+          'cityNotes', 'cityUpdatedBy', 'cityUpdatedAt',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.reporterUid)
+        && data.denomination is int && data.denomination in [10, 50, 100, 200]
+        && data.serialNumber is string && data.serialNumber.size() <= 64
+        && (!('lat' in data) || (data.lat is number && data.lat >= -90 && data.lat <= 90))
+        && (!('lng' in data) || (data.lng is number && data.lng >= -180 && data.lng <= 180))
+        && data.locationText is string && data.locationText.size() <= 200
+        && data.notes is string && data.notes.size() <= 1000
+        && isValidId(data.bankOfficeId)
+        && isValidId(data.cityOfficeId)
+        && data.status in ['submitted', 'bank_verified', 'investigating', 'closed']
+        && data.bankOutcome in ['pending', 'genuine', 'counterfeit']
+        && data.bankNotes is string && data.bankNotes.size() <= 500
+        && (!('bankReviewedBy' in data) || isValidId(data.bankReviewedBy))
+        && (!('bankReviewedAt' in data) || isValidTimestamp(data.bankReviewedAt))
+        && data.cityNotes is string && data.cityNotes.size() <= 500
+        && (!('cityUpdatedBy' in data) || isValidId(data.cityUpdatedBy))
+        && (!('cityUpdatedAt' in data) || isValidTimestamp(data.cityUpdatedAt))
+        && isValidTimestamp(data.createdAt)
+        && isValidTimestamp(data.updatedAt);
+    }
+
+    function isValidReportLimit(data) {
+      return data.keys().hasAll(['userId', 'lastReportAt', 'reportCount'])
+        && data.keys().hasOnly(['userId', 'lastReportAt', 'reportCount'])
+        && isValidId(data.userId)
+        && isValidTimestamp(data.lastReportAt)
+        && data.reportCount is int && data.reportCount >= 1;
+    }
+
+    function isValidCityAlert(data) {
+      return data.keys().hasAll(['cityOfficeId', 'title', 'message', 'severity', 'createdBy', 'createdAt'])
+        && data.keys().hasOnly(['cityOfficeId', 'title', 'message', 'severity', 'createdBy', 'createdAt'])
+        && isValidId(data.cityOfficeId)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 1000
+        && data.severity in ['info', 'warning', 'critical']
+        && isValidId(data.createdBy)
+        && isValidTimestamp(data.createdAt);
+    }
+
+    function reportLimitUpdatedAtomically(uid) {
+      let limitPath = /databases/$(database)/documents/reportLimits/$(uid);
+      return existsAfter(limitPath)
+        && getAfter(limitPath).data.userId == uid
+        && isValidTimestamp(getAfter(limitPath).data.lastReportAt)
+        && (
+          (!exists(limitPath) && getAfter(limitPath).data.reportCount == 1)
+          || (
+            exists(limitPath)
+            && getAfter(limitPath).data.reportCount == get(limitPath).data.reportCount + 1
+            && request.time >= get(limitPath).data.lastReportAt + duration.value(30, 's')
+          )
+        );
+    }
+
+    // ------------------------------------------------------------------------
+    // /offices/{officeId}
+    // ------------------------------------------------------------------------
+    match /offices/{officeId} {
+      allow get: if isValidId(officeId);
+      allow list: if true;
+      allow create: if isOwnerAdmin() && isValidId(officeId) && isValidOffice(incoming());
+      allow update: if isOwnerAdmin() && isValidId(officeId) && isValidOffice(incoming())
+        && incoming().createdAt == existing().createdAt
+        && incoming().type == existing().type;
+      allow delete: if isOwnerAdmin() && isValidId(officeId);
+    }
+
+    // ------------------------------------------------------------------------
+    // /staffProfiles/{userId}
+    // ------------------------------------------------------------------------
+    match /staffProfiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && (
+        isOwnerAdmin()
+        || request.auth.uid == userId
+        || isActiveManagerOf(existing().officeId)
       );
+
+      allow list: if isSignedIn() && (
+        isOwnerAdmin()
+        || existing().userId == request.auth.uid
+        || isActiveManagerOf(existing().officeId)
+      );
+
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && isValidStaffProfile(incoming())
+        && incoming().userId == userId
+        && exists(/databases/$(database)/documents/offices/$(incoming().officeId))
+        && incoming().role == officeDoc(incoming().officeId).data.type
+        && (
+          isOwnerAdmin()
+          || (
+            request.auth.uid == userId
+            && incoming().level == 'staff'
+            && incoming().status == 'pending'
+            && !('approvedBy' in incoming())
+            && !('approvedAt' in incoming())
+          )
+        );
+
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && isValidStaffProfile(incoming())
+        && incoming().userId == existing().userId
+        && incoming().role == existing().role
+        && incoming().officeId == existing().officeId
+        && incoming().createdAt == existing().createdAt
+        && (
+          // Action 1: Owner admin may promote/update first manager or status
+          (isOwnerAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'level', 'status', 'approvedBy', 'approvedAt', 'updatedAt']))
+          // Action 2: Active manager of the SAME office approves or rejects pending staff (never self)
+          || (
+            request.auth.uid != userId
+            && isActiveManagerOf(existing().officeId)
+            && existing().status == 'pending'
+            && incoming().status in ['active', 'rejected']
+            && incoming().level == existing().level
+            && incoming().fullName == existing().fullName
+            && incoming().approvedBy == request.auth.uid
+            && isValidTimestamp(incoming().approvedAt)
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedBy', 'approvedAt', 'updatedAt'])
+          )
+          // Action 3: Self may edit display name only (never role, level, status, or office)
+          || (
+            request.auth.uid == userId
+            && incoming().level == existing().level
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'updatedAt'])
+          )
+        );
+
+      allow delete: if false;
     }
 
-    function isValidLatLng(lat, lng) {
-      return lat is number && lat >= -90.0 && lat <= 90.0 &&
-             lng is number && lng >= -180.0 && lng <= 180.0;
-    }
-
-    function isValidUserProfile(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
-             isValidPastOrNowTimestamp(data.createdAt) &&
-             isValidPastOrNowTimestamp(data.updatedAt);
-    }
-
-    function isValidScanRecord(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             isValidDenomination(data.denomination, true) &&
-             data.genuine is bool &&
-             data.confidence is number && data.confidence >= 0.0 && data.confidence <= 1.0 &&
-             data.serialNumber is string && data.serialNumber.size() <= 64 &&
-             isValidLatLng(data.latitude, data.longitude) &&
-             data.locationName is string && data.locationName.size() <= 160 &&
-             data.defectsSummary is string && data.defectsSummary.size() <= 500 &&
-             data.notes is string && data.notes.size() <= 1000 &&
-             (!('localPhotoPath' in data) || (data.localPhotoPath is string && data.localPhotoPath.size() <= 512)) &&
-             isValidPastOrNowTimestamp(data.createdAt) &&
-             isValidPastOrNowTimestamp(data.updatedAt);
-    }
-
-    function isValidIncidentReport(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             isValidDenomination(data.denomination, false) &&
-             data.serialNumber is string && data.serialNumber.size() <= 64 &&
-             data.riskLevel is string && data.riskLevel in ['LOW', 'MEDIUM', 'HIGH'] &&
-             data.subCity is string && data.subCity.size() <= 120 &&
-             isValidLatLng(data.latitude, data.longitude) &&
-             data.notes is string && data.notes.size() <= 1500 &&
-             data.anonymous is bool &&
-             data.dispatched is bool &&
-             isValidPastOrNowTimestamp(data.createdAt) &&
-             isValidPastOrNowTimestamp(data.updatedAt);
-    }
-
-    function isValidSharedAlert(data) {
-      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
-             data.visibility == 'COMMUNITY' &&
-             isValidDenomination(data.denomination, false) &&
-             data.serialNumber is string && data.serialNumber.size() <= 64 &&
-             data.subCity is string && data.subCity.size() <= 120 &&
-             data.riskLevel is string && data.riskLevel in ['LOW', 'MEDIUM', 'HIGH'] &&
-             isValidLatLng(data.latitude, data.longitude) &&
-             isValidPastOrNowTimestamp(data.createdAt) &&
-             isValidPastOrNowTimestamp(data.updatedAt);
-    }
-
-    // /users/{userId} - owner-only profile
-    match /users/{userId} {
-      allow get: if isValidId(userId) && isOwner(userId);
+    // ------------------------------------------------------------------------
+    // /reportLimits/{userId}
+    // ------------------------------------------------------------------------
+    match /reportLimits/{userId} {
+      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
       allow list: if false;
-
-      allow create: if isValidId(userId) &&
-                       isOwner(userId) &&
-                       incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
-                       incoming().userId == request.auth.uid &&
-                       isValidUserProfile(incoming());
-
-      allow update: if isValidId(userId) &&
-                       isOwner(userId) &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       isValidUserProfile(incoming());
-
-      allow delete: if isValidId(userId) && isOwner(userId);
-
-      // /users/{userId}/scans/{scanId} - owner-only private scan records
-      match /scans/{scanId} {
-        allow get: if isValidId(userId) && isValidId(scanId) && isOwner(userId);
-        allow list: if isValidId(userId) && isOwner(userId);
-
-        allow create: if isValidId(userId) &&
-                         isValidId(scanId) &&
-                         isOwner(userId) &&
-                         incoming().keys().hasAll([
-                           'userId', 'denomination', 'genuine', 'confidence', 'serialNumber',
-                           'latitude', 'longitude', 'locationName', 'defectsSummary', 'notes',
-                           'createdAt', 'updatedAt'
-                         ]) &&
-                         incoming().keys().hasOnly([
-                           'userId', 'denomination', 'genuine', 'confidence', 'serialNumber',
-                           'latitude', 'longitude', 'locationName', 'defectsSummary', 'notes',
-                           'localPhotoPath', 'createdAt', 'updatedAt'
-                         ]) &&
-                         incoming().userId == request.auth.uid &&
-                         isValidScanRecord(incoming());
-
-        allow update: if isValidId(userId) &&
-                         isValidId(scanId) &&
-                         isOwner(userId) &&
-                         incoming().diff(existing()).affectedKeys().hasOnly([
-                           'denomination', 'genuine', 'confidence', 'serialNumber',
-                           'latitude', 'longitude', 'locationName', 'defectsSummary', 'notes',
-                           'localPhotoPath', 'updatedAt'
-                         ]) &&
-                         incoming().userId == existing().userId &&
-                         incoming().createdAt == existing().createdAt &&
-                         isValidScanRecord(incoming());
-
-        allow delete: if isValidId(userId) && isValidId(scanId) && isOwner(userId);
-      }
+      allow create: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidReportLimit(incoming())
+        && incoming().userId == userId
+        && incoming().reportCount == 1;
+      allow update: if isSignedIn()
+        && isValidId(userId)
+        && request.auth.uid == userId
+        && isValidReportLimit(incoming())
+        && incoming().userId == existing().userId
+        && incoming().reportCount == existing().reportCount + 1
+        && request.time >= existing().lastReportAt + duration.value(30, 's')
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastReportAt', 'reportCount']);
+      allow delete: if false;
     }
 
-    // /incident_reports/{reportId} - owner-only counterfeit incident reports
-    match /incident_reports/{reportId} {
-      allow get: if isValidId(reportId) && isSignedIn() && existing().userId == request.auth.uid;
-      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+    // ------------------------------------------------------------------------
+    // /reports/{reportId}
+    // ------------------------------------------------------------------------
+    match /reports/{reportId} {
+      allow get: if isSignedIn() && isValidId(reportId) && (
+        isOwnerAdmin()
+        || existing().reporterUid == request.auth.uid
+        || isActiveMemberOf(existing().bankOfficeId, 'bank')
+        || isActiveMemberOf(existing().cityOfficeId, 'city_admin')
+      );
 
-      allow create: if isValidId(reportId) &&
-                       isSignedIn() &&
-                       incoming().keys().hasAll([
-                         'userId', 'denomination', 'serialNumber', 'riskLevel', 'subCity',
-                         'latitude', 'longitude', 'notes', 'anonymous', 'dispatched',
-                         'createdAt', 'updatedAt'
-                       ]) &&
-                       incoming().keys().hasOnly([
-                         'userId', 'denomination', 'serialNumber', 'riskLevel', 'subCity',
-                         'latitude', 'longitude', 'notes', 'anonymous', 'dispatched',
-                         'createdAt', 'updatedAt'
-                       ]) &&
-                       incoming().userId == request.auth.uid &&
-                       isValidIncidentReport(incoming());
+      allow list: if isSignedIn() && (
+        isOwnerAdmin()
+        || existing().reporterUid == request.auth.uid
+        || isActiveMemberOf(existing().bankOfficeId, 'bank')
+        || isActiveMemberOf(existing().cityOfficeId, 'city_admin')
+      );
 
-      allow update: if isValidId(reportId) &&
-                       isSignedIn() &&
-                       existing().userId == request.auth.uid &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'denomination', 'serialNumber', 'riskLevel', 'subCity',
-                         'latitude', 'longitude', 'notes', 'anonymous', 'dispatched',
-                         'updatedAt'
-                       ]) &&
-                       incoming().userId == existing().userId &&
-                       incoming().createdAt == existing().createdAt &&
-                       isValidIncidentReport(incoming());
+      allow create: if isSignedIn()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'submitted'
+        && incoming().bankOutcome == 'pending'
+        && incoming().bankNotes == ''
+        && incoming().cityNotes == ''
+        && !('bankReviewedBy' in incoming())
+        && !('bankReviewedAt' in incoming())
+        && !('cityUpdatedBy' in incoming())
+        && !('cityUpdatedAt' in incoming())
+        && officeExistsWithType(incoming().bankOfficeId, 'bank')
+        && officeExistsWithType(incoming().cityOfficeId, 'city_admin')
+        && reportLimitUpdatedAtomically(request.auth.uid);
 
-      allow delete: if isValidId(reportId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow update: if isSignedIn()
+        && isValidId(reportId)
+        && isValidReport(incoming())
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().denomination == existing().denomination
+        && incoming().serialNumber == existing().serialNumber
+        && incoming().locationText == existing().locationText
+        && incoming().notes == existing().notes
+        && incoming().bankOfficeId == existing().bankOfficeId
+        && incoming().cityOfficeId == existing().cityOfficeId
+        && incoming().createdAt == existing().createdAt
+        && (
+          isOwnerAdmin()
+          // Bank review action (submitted -> bank_verified if counterfeit, submitted -> closed if genuine)
+          || (
+            existing().status == 'submitted'
+            && isActiveMemberOf(existing().bankOfficeId, 'bank')
+            && (
+              (incoming().bankOutcome == 'counterfeit' && incoming().status == 'bank_verified')
+              || (incoming().bankOutcome == 'genuine' && incoming().status == 'closed')
+            )
+            && incoming().bankReviewedBy == request.auth.uid
+            && isValidTimestamp(incoming().bankReviewedAt)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'bankOutcome', 'bankNotes', 'bankReviewedBy', 'bankReviewedAt', 'updatedAt'
+            ])
+          )
+          // City admin action (bank_verified -> investigating/closed, investigating -> closed)
+          || (
+            existing().status in ['bank_verified', 'investigating']
+            && isActiveMemberOf(existing().cityOfficeId, 'city_admin')
+            && (
+              (existing().status == 'bank_verified' && incoming().status in ['investigating', 'closed'])
+              || (existing().status == 'investigating' && incoming().status == 'closed')
+            )
+            && incoming().cityUpdatedBy == request.auth.uid
+            && isValidTimestamp(incoming().cityUpdatedAt)
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'cityNotes', 'cityUpdatedBy', 'cityUpdatedAt', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if false;
     }
 
-    // /shared_alerts/{alertId} - PII-free community warnings readable by signed-in users
-    match /shared_alerts/{alertId} {
-      allow get: if isValidId(alertId) && isSignedIn() && existing().visibility == 'COMMUNITY';
-      allow list: if isSignedIn() && resource.data.visibility == 'COMMUNITY';
+    // ------------------------------------------------------------------------
+    // /cityAlerts/{alertId}
+    // ------------------------------------------------------------------------
+    match /cityAlerts/{alertId} {
+      allow get: if isValidId(alertId);
+      allow list: if true;
 
-      allow create: if isValidId(alertId) &&
-                       isSignedIn() &&
-                       incoming().keys().hasAll([
-                         'userId', 'visibility', 'denomination', 'serialNumber', 'subCity',
-                         'riskLevel', 'latitude', 'longitude', 'createdAt', 'updatedAt'
-                       ]) &&
-                       incoming().keys().hasOnly([
-                         'userId', 'visibility', 'denomination', 'serialNumber', 'subCity',
-                         'riskLevel', 'latitude', 'longitude', 'createdAt', 'updatedAt'
-                       ]) &&
-                       incoming().userId == request.auth.uid &&
-                       incoming().visibility == 'COMMUNITY' &&
-                       isValidSharedAlert(incoming());
+      allow create: if isSignedIn()
+        && isValidId(alertId)
+        && isValidCityAlert(incoming())
+        && incoming().createdBy == request.auth.uid
+        && officeExistsWithType(incoming().cityOfficeId, 'city_admin')
+        && (
+          isOwnerAdmin()
+          || isActiveMemberOf(incoming().cityOfficeId, 'city_admin')
+        );
 
-      allow update: if isValidId(alertId) &&
-                       isSignedIn() &&
-                       existing().userId == request.auth.uid &&
-                       incoming().diff(existing()).affectedKeys().hasOnly([
-                         'denomination', 'serialNumber', 'subCity',
-                         'riskLevel', 'latitude', 'longitude', 'updatedAt'
-                       ]) &&
-                       incoming().userId == existing().userId &&
-                       incoming().visibility == existing().visibility &&
-                       incoming().createdAt == existing().createdAt &&
-                       isValidSharedAlert(incoming());
+      allow update: if false;
 
-      allow delete: if isValidId(alertId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow delete: if isSignedIn()
+        && isValidId(alertId)
+        && (
+          isOwnerAdmin()
+          || isActiveManagerOf(existing().cityOfficeId)
+        );
     }
   }
 }
