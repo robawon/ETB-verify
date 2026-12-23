@@ -34,7 +34,7 @@ class CloudSyncViewModel(
     private val cloudRepo: CloudSyncRepository,
     private val scanRepo: ScanRepository,
     private val currentUserId: String,
-    displayName: String?
+    private val displayName: String?
 ) : ViewModel() {
 
     private val _syncMessage = MutableStateFlow<String?>(null)
@@ -42,6 +42,9 @@ class CloudSyncViewModel(
 
     private val _errorMessage = MutableStateFlow<String?>(null)
     val errorMessage: StateFlow<String?> = _errorMessage.asStateFlow()
+
+    private val _isBusy = MutableStateFlow(false)
+    val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
     val cloudScansState: StateFlow<UiState<List<CloudScanRecord>>> =
         cloudRepo.observeUserScans(currentUserId)
@@ -98,6 +101,18 @@ class CloudSyncViewModel(
     val alertsError: StateFlow<String?> = communityAlertsState
         .map { (it as? UiState.Error)?.message }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), null)
+
+    val cloudScansCount: StateFlow<Int> = cloudScansState
+        .map { (it as? UiState.Success)?.data?.size ?: 0 }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+
+    val incidentsCount: StateFlow<Int> = incidentsState
+        .map { (it as? UiState.Success)?.data?.size ?: 0 }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+
+    val isCloudScansLoading: StateFlow<Boolean> = cloudScansState
+        .map { it is UiState.Loading }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
 
     /**
      * Merges local Room scans (for instant offline availability & local photo paths)
@@ -216,5 +231,33 @@ class CloudSyncViewModel(
     fun clearMessages() {
         _syncMessage.value = null
         _errorMessage.value = null
+    }
+
+    fun refreshCloudProfile() {
+        if (_isBusy.value) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            try {
+                cloudRepo.ensureUserProfile(currentUserId, displayName)
+                    .onSuccess { _syncMessage.value = "Account synced with cloud." }
+                    .onFailure { err -> _errorMessage.value = err.message ?: "Sync failed" }
+            } finally {
+                _isBusy.value = false
+            }
+        }
+    }
+
+    suspend fun deleteAccountCloudAndLocalData(): Result<Unit> {
+        _isBusy.value = true
+        return try {
+            val cloudResult = cloudRepo.deleteAllUserData(currentUserId)
+            if (cloudResult.isFailure) {
+                return cloudResult
+            }
+            scanRepo.clearAllLocalData()
+            Result.success(Unit)
+        } finally {
+            _isBusy.value = false
+        }
     }
 }

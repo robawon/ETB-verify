@@ -34,6 +34,11 @@ class ScanRepository(
         if (serial.isBlank()) return emptyList()
         return scanDao.getScansWithSerial(serial)
     }
+
+    suspend fun clearAllLocalData() {
+        scanDao.deleteAllScans()
+        incidentDao.deleteAllIncidents()
+    }
 }
 
 class IntelligenceRepository {

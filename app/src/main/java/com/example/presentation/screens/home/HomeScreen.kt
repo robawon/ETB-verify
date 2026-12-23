@@ -87,6 +87,7 @@ fun HomeScreen(
     liveHotspots: List<HotspotZone> = emptyList(),
     userDisplayName: String? = null,
     onSignOut: () -> Unit = {},
+    onNavigateToSettings: () -> Unit = {},
     onNavigateToScan: () -> Unit,
     onNavigateToMap: () -> Unit,
     onNavigateToReport: () -> Unit,
@@ -261,7 +262,7 @@ fun HomeScreen(
 
                                 Spacer(modifier = Modifier.width(8.dp))
 
-                                // Dark rounded-square Sign-Out button
+                                // Dark rounded-square Account & Settings button
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
                                     color = BrandInk,
@@ -271,16 +272,16 @@ fun HomeScreen(
                                         .clip(RoundedCornerShape(12.dp))
                                         .clickable {
                                             haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                            showSignOutDialog = true
+                                            onNavigateToSettings()
                                         }
-                                        .testTag("sign_out_button")
+                                        .testTag("settings_button")
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         Icon(
-                                            imageVector = Icons.AutoMirrored.Outlined.Logout,
-                                            contentDescription = if (isAm) "ውጣ" else "Sign out",
+                                            imageVector = Icons.Outlined.Settings,
+                                            contentDescription = if (isAm) "መለያና ቅንብሮች" else "Account and settings",
                                             tint = BrandLime,
-                                            modifier = Modifier.size(18.dp)
+                                            modifier = Modifier.size(19.dp)
                                         )
                                     }
                                 }

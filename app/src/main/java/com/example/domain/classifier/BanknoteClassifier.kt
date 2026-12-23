@@ -4,6 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.domain.model.ClassificationResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.tensorflow.lite.Interpreter
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -12,7 +17,12 @@ import java.nio.channels.FileChannel
 
 class BanknoteClassifier(private val context: Context) {
 
+    private val interpreterLock = Any()
+    private val initScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
     private var interpreter: Interpreter? = null
+    @Volatile
+    private var isClosed = false
     private val modelFileName = "Dense121_best_weights_mixed-III.tflite"
 
     companion object {
@@ -28,13 +38,16 @@ class BanknoteClassifier(private val context: Context) {
     }
 
     init {
-        initInterpreter()
+        initScope.launch {
+            initInterpreter()
+        }
     }
 
     /**
      * Initializes the TFLite interpreter by loading the model file from assets.
      */
     private fun initInterpreter() {
+        if (isClosed) return
         val assetPath = findModelAssetPath()
         if (assetPath == null) {
             Log.i(TAG, "TFLite model ($modelFileName) not bundled in assets; model unavailable")
@@ -52,8 +65,15 @@ class BanknoteClassifier(private val context: Context) {
                     val options = Interpreter.Options().apply {
                         setNumThreads(4)
                     }
-                    interpreter = Interpreter(modelBuffer, options)
-                    Log.i(TAG, "DenseNet121 TFLite Model loaded successfully from assets: $assetPath")
+                    val created = Interpreter(modelBuffer, options)
+                    synchronized(interpreterLock) {
+                        if (isClosed) {
+                            created.close()
+                        } else {
+                            interpreter = created
+                            Log.i(TAG, "DenseNet121 TFLite Model loaded successfully from assets: $assetPath")
+                        }
+                    }
                 }
             }
         } catch (e: Exception) {
@@ -228,7 +248,11 @@ class BanknoteClassifier(private val context: Context) {
      * Closes the TFLite interpreter and releases resources.
      */
     fun close() {
-        interpreter?.close()
-        interpreter = null
+        synchronized(interpreterLock) {
+            isClosed = true
+            initScope.cancel()
+            interpreter?.close()
+            interpreter = null
+        }
     }
 }

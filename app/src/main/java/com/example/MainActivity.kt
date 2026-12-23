@@ -8,7 +8,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -39,10 +39,13 @@ import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.ThemeManager
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.FirebaseAuthRecentLoginRequiredException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.tasks.await
 
 class MainActivity : ComponentActivity() {
 
@@ -78,7 +81,7 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            SideEffect {
+            LaunchedEffect(themeManager.isDark) {
                 val controller = WindowCompat.getInsetsController(window, view)
                 controller.isAppearanceLightStatusBars = !themeManager.isDark
                 controller.isAppearanceLightNavigationBars = !themeManager.isDark
@@ -121,9 +124,30 @@ class MainActivity : ComponentActivity() {
                                     classifier = classifier,
                                     serialOcr = serialOcr,
                                     userDisplayName = user.displayName ?: user.email,
+                                    userEmail = user.email,
+                                    userPhotoUrl = user.photoUrl?.toString(),
                                     onSignOut = {
                                         appScope.launch {
                                             signOutUser(applicationContext, auth)
+                                        }
+                                    },
+                                    onDeleteAccount = {
+                                        try {
+                                            val dataResult = cloudViewModel.deleteAccountCloudAndLocalData()
+                                            if (dataResult.isFailure) {
+                                                return@AppNavHost dataResult
+                                            }
+                                            auth.currentUser?.delete()?.await()
+                                            signOutUser(applicationContext, auth)
+                                            Result.success(Unit)
+                                        } catch (e: CancellationException) {
+                                            throw e
+                                        } catch (_: FirebaseAuthRecentLoginRequiredException) {
+                                            Result.failure(
+                                                Exception("For security, please sign out, sign back in with Google, and retry deleting your account.")
+                                            )
+                                        } catch (e: Exception) {
+                                            Result.failure(e)
                                         }
                                     }
                                 )
