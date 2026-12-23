@@ -8,14 +8,14 @@ import androidx.compose.material.icons.outlined.LocationOn
 import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
-import com.example.data.repository.IntelligenceRepository
+import com.example.domain.model.HotspotZone
+import com.example.domain.model.SerialDuplicateAlert
 import com.example.presentation.components.BottomShieldNavigation
 import com.example.presentation.components.GlowingAppBackground
 import com.example.presentation.components.TopShieldBar
@@ -28,7 +28,10 @@ import com.example.ui.theme.*
  */
 @Composable
 fun IntelligenceScreen(
-    intelRepo: IntelligenceRepository,
+    liveHotspots: List<HotspotZone>,
+    liveDuplicateAlerts: List<SerialDuplicateAlert>,
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
     onNavigateToHome: () -> Unit,
     onNavigateToScan: () -> Unit,
     onNavigateToMap: () -> Unit,
@@ -37,8 +40,8 @@ fun IntelligenceScreen(
     val langManager = LocalAppLanguage.current
     val isAm = langManager.isAmharic()
     val colors = ETBTheme.colors
-    val duplicateAlerts = remember { intelRepo.getSerialDuplicateAlerts() }
-    val hotspots = remember { intelRepo.getHotspots() }
+    val duplicateAlerts = liveDuplicateAlerts
+    val hotspots = liveHotspots
 
     GlowingAppBackground {
         Scaffold(
@@ -86,9 +89,13 @@ fun IntelligenceScreen(
                         Spacer(modifier = Modifier.height(AppSpace.xxs))
                         Text(
                             // [AM-REVIEW]
-                            text = if (isAm) "የናሙና መረጃዎች" else "Sample local data",
+                            text = when {
+                                errorMessage != null -> errorMessage
+                                isLoading -> if (isAm) "የቀጥታ መረጃ በመጫን ላይ…" else "Loading live community data…"
+                                else -> if (isAm) "የቀጥታ የማህበረሰብ መረጃ" else "Live community data"
+                            },
                             style = MaterialTheme.typography.bodySmall,
-                            color = colors.textSecondary
+                            color = if (errorMessage != null) colors.suspectFg else colors.textSecondary
                         )
                         Spacer(modifier = Modifier.height(AppSpace.md))
                         Row(
@@ -138,6 +145,24 @@ fun IntelligenceScreen(
                         Spacer(modifier = Modifier.height(AppSpace.xs))
                     }
                     HorizontalDivider(color = colors.border, thickness = 1.dp)
+                }
+
+                if (duplicateAlerts.isEmpty() && !isLoading) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(AppSpace.xl),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                // [AM-REVIEW]
+                                text = if (isAm) "እስካሁን የተደጋገመ ተከታታይ ቁጥር አልተገኘም።" else "No duplicate serial numbers flagged yet.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textSecondary
+                            )
+                        }
+                    }
                 }
 
                 itemsIndexed(duplicateAlerts) { index, alert ->

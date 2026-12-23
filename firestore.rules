@@ -1,0 +1,228 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny catch-all
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null && request.auth.uid != null;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+             id.size() >= 1 &&
+             id.size() <= 128 &&
+             id.matches('^[a-zA-Z0-9._-]+$');
+    }
+
+    function isValidPastOrNowTimestamp(ts) {
+      return ts is timestamp && ts <= request.time;
+    }
+
+    function isValidDenomination(denom, allowZero) {
+      return denom is int && (
+        denom == 10 ||
+        denom == 50 ||
+        denom == 100 ||
+        denom == 200 ||
+        (allowZero && denom == 0)
+      );
+    }
+
+    function isValidLatLng(lat, lng) {
+      return lat is number && lat >= -90.0 && lat <= 90.0 &&
+             lng is number && lng >= -180.0 && lng <= 180.0;
+    }
+
+    function isValidUserProfile(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120 &&
+             isValidPastOrNowTimestamp(data.createdAt) &&
+             isValidPastOrNowTimestamp(data.updatedAt);
+    }
+
+    function isValidScanRecord(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidDenomination(data.denomination, true) &&
+             data.genuine is bool &&
+             data.confidence is number && data.confidence >= 0.0 && data.confidence <= 1.0 &&
+             data.serialNumber is string && data.serialNumber.size() <= 64 &&
+             isValidLatLng(data.latitude, data.longitude) &&
+             data.locationName is string && data.locationName.size() <= 160 &&
+             data.defectsSummary is string && data.defectsSummary.size() <= 500 &&
+             data.notes is string && data.notes.size() <= 1000 &&
+             (!('localPhotoPath' in data) || (data.localPhotoPath is string && data.localPhotoPath.size() <= 512)) &&
+             isValidPastOrNowTimestamp(data.createdAt) &&
+             isValidPastOrNowTimestamp(data.updatedAt);
+    }
+
+    function isValidIncidentReport(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             isValidDenomination(data.denomination, false) &&
+             data.serialNumber is string && data.serialNumber.size() <= 64 &&
+             data.riskLevel is string && data.riskLevel in ['LOW', 'MEDIUM', 'HIGH'] &&
+             data.subCity is string && data.subCity.size() <= 120 &&
+             isValidLatLng(data.latitude, data.longitude) &&
+             data.notes is string && data.notes.size() <= 1500 &&
+             data.anonymous is bool &&
+             data.dispatched is bool &&
+             isValidPastOrNowTimestamp(data.createdAt) &&
+             isValidPastOrNowTimestamp(data.updatedAt);
+    }
+
+    function isValidSharedAlert(data) {
+      return data.userId is string && data.userId.size() >= 1 && data.userId.size() <= 128 &&
+             data.visibility == 'COMMUNITY' &&
+             isValidDenomination(data.denomination, false) &&
+             data.serialNumber is string && data.serialNumber.size() <= 64 &&
+             data.subCity is string && data.subCity.size() <= 120 &&
+             data.riskLevel is string && data.riskLevel in ['LOW', 'MEDIUM', 'HIGH'] &&
+             isValidLatLng(data.latitude, data.longitude) &&
+             isValidPastOrNowTimestamp(data.createdAt) &&
+             isValidPastOrNowTimestamp(data.updatedAt);
+    }
+
+    // /users/{userId} - owner-only profile
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwner(userId);
+      allow list: if false;
+
+      allow create: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().keys().hasAll(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['userId', 'displayName', 'createdAt', 'updatedAt']) &&
+                       incoming().userId == request.auth.uid &&
+                       isValidUserProfile(incoming());
+
+      allow update: if isValidId(userId) &&
+                       isOwner(userId) &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'updatedAt']) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidUserProfile(incoming());
+
+      allow delete: if isValidId(userId) && isOwner(userId);
+
+      // /users/{userId}/scans/{scanId} - owner-only private scan records
+      match /scans/{scanId} {
+        allow get: if isValidId(userId) && isValidId(scanId) && isOwner(userId);
+        allow list: if isValidId(userId) && isOwner(userId);
+
+        allow create: if isValidId(userId) &&
+                         isValidId(scanId) &&
+                         isOwner(userId) &&
+                         incoming().keys().hasAll([
+                           'userId', 'denomination', 'genuine', 'confidence', 'serialNumber',
+                           'latitude', 'longitude', 'locationName', 'defectsSummary', 'notes',
+                           'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().keys().hasOnly([
+                           'userId', 'denomination', 'genuine', 'confidence', 'serialNumber',
+                           'latitude', 'longitude', 'locationName', 'defectsSummary', 'notes',
+                           'localPhotoPath', 'createdAt', 'updatedAt'
+                         ]) &&
+                         incoming().userId == request.auth.uid &&
+                         isValidScanRecord(incoming());
+
+        allow update: if isValidId(userId) &&
+                         isValidId(scanId) &&
+                         isOwner(userId) &&
+                         incoming().diff(existing()).affectedKeys().hasOnly([
+                           'denomination', 'genuine', 'confidence', 'serialNumber',
+                           'latitude', 'longitude', 'locationName', 'defectsSummary', 'notes',
+                           'localPhotoPath', 'updatedAt'
+                         ]) &&
+                         incoming().userId == existing().userId &&
+                         incoming().createdAt == existing().createdAt &&
+                         isValidScanRecord(incoming());
+
+        allow delete: if isValidId(userId) && isValidId(scanId) && isOwner(userId);
+      }
+    }
+
+    // /incident_reports/{reportId} - owner-only counterfeit incident reports
+    match /incident_reports/{reportId} {
+      allow get: if isValidId(reportId) && isSignedIn() && existing().userId == request.auth.uid;
+      allow list: if isSignedIn() && resource.data.userId == request.auth.uid;
+
+      allow create: if isValidId(reportId) &&
+                       isSignedIn() &&
+                       incoming().keys().hasAll([
+                         'userId', 'denomination', 'serialNumber', 'riskLevel', 'subCity',
+                         'latitude', 'longitude', 'notes', 'anonymous', 'dispatched',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'denomination', 'serialNumber', 'riskLevel', 'subCity',
+                         'latitude', 'longitude', 'notes', 'anonymous', 'dispatched',
+                         'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().userId == request.auth.uid &&
+                       isValidIncidentReport(incoming());
+
+      allow update: if isValidId(reportId) &&
+                       isSignedIn() &&
+                       existing().userId == request.auth.uid &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'denomination', 'serialNumber', 'riskLevel', 'subCity',
+                         'latitude', 'longitude', 'notes', 'anonymous', 'dispatched',
+                         'updatedAt'
+                       ]) &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidIncidentReport(incoming());
+
+      allow delete: if isValidId(reportId) && isSignedIn() && existing().userId == request.auth.uid;
+    }
+
+    // /shared_alerts/{alertId} - PII-free community warnings readable by signed-in users
+    match /shared_alerts/{alertId} {
+      allow get: if isValidId(alertId) && isSignedIn() && existing().visibility == 'COMMUNITY';
+      allow list: if isSignedIn() && resource.data.visibility == 'COMMUNITY';
+
+      allow create: if isValidId(alertId) &&
+                       isSignedIn() &&
+                       incoming().keys().hasAll([
+                         'userId', 'visibility', 'denomination', 'serialNumber', 'subCity',
+                         'riskLevel', 'latitude', 'longitude', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'visibility', 'denomination', 'serialNumber', 'subCity',
+                         'riskLevel', 'latitude', 'longitude', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().visibility == 'COMMUNITY' &&
+                       isValidSharedAlert(incoming());
+
+      allow update: if isValidId(alertId) &&
+                       isSignedIn() &&
+                       existing().userId == request.auth.uid &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'denomination', 'serialNumber', 'subCity',
+                         'riskLevel', 'latitude', 'longitude', 'updatedAt'
+                       ]) &&
+                       incoming().userId == existing().userId &&
+                       incoming().visibility == existing().visibility &&
+                       incoming().createdAt == existing().createdAt &&
+                       isValidSharedAlert(incoming());
+
+      allow delete: if isValidId(alertId) && isSignedIn() && existing().userId == request.auth.uid;
+    }
+  }
+}
