@@ -19,6 +19,7 @@ class ScanRepository(
     val genuineCount: Flow<Int> = scanDao.getGenuineCount()
     val counterfeitCount: Flow<Int> = scanDao.getCounterfeitCount()
     val allIncidents: Flow<List<IncidentReportEntity>> = incidentDao.getAllIncidents()
+    val pendingIncidentsCount: Flow<Int> = incidentDao.observePendingCount()
 
     fun searchScans(query: String): Flow<List<ScanRecordEntity>> = scanDao.searchScans(query)
 
@@ -30,9 +31,20 @@ class ScanRepository(
 
     suspend fun reportIncident(incident: IncidentReportEntity): Long = incidentDao.insertIncident(incident)
 
+    suspend fun getPendingIncidents(): List<IncidentReportEntity> = incidentDao.getPendingIncidents()
+
+    suspend fun markIncidentSynced(id: Long) = incidentDao.markIncidentSynced(id)
+
+    suspend fun markIncidentSyncFailed(id: Long, error: String) = incidentDao.markIncidentSyncFailed(id, error)
+
     suspend fun checkSerialRepetition(serial: String): List<ScanRecordEntity> {
         if (serial.isBlank()) return emptyList()
         return scanDao.getScansWithSerial(serial)
+    }
+
+    suspend fun clearAllLocalData() {
+        scanDao.deleteAllScans()
+        incidentDao.deleteAllIncidents()
     }
 }
 

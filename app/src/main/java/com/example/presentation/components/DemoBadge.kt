@@ -6,11 +6,11 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.presentation.localization.LocalAppLanguage
+import com.example.ui.theme.ETBTheme
 
 /**
  * Composable badge component indicating that displayed data is sample or demo data.
@@ -19,17 +19,19 @@ import com.example.presentation.localization.LocalAppLanguage
 fun DemoBadge() {
     val langManager = LocalAppLanguage.current
     val isAm = langManager.isAmharic()
+    val colors = ETBTheme.colors
     Surface(
         shape = RoundedCornerShape(8.dp),
-        color = Color(0xFFFFB300).copy(alpha = 0.2f),
-        border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFFB300))
+        color = colors.amberBg,
+        border = androidx.compose.foundation.BorderStroke(1.dp, colors.amberBorder)
     ) {
         Text(
-            text = if (isAm) "የናሙና መረጃ" else "DEMO DATA",
-            color = Color(0xFF8F6B00),
+            // [AM-REVIEW]
+            text = if (isAm) "የናሙና መረጃ" else "SAMPLE DATA",
+            color = colors.amberFg,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
-            modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
         )
     }
 }

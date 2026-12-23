@@ -1,380 +1,289 @@
 rules_version = '2';
-
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // Global safety net: default deny everything
-    match /{document=**} {
-      allow read, write: if false;
-    }
+    // ---------- Helper Functions ----------
 
-    // ------------------------------------------------------------------------
-    // Helpers
-    // ------------------------------------------------------------------------
     function isSignedIn() {
       return request.auth != null;
     }
 
-    function incoming() {
-      return request.resource.data;
+    function isOwner(uid) {
+      return isSignedIn() && request.auth.uid == uid;
     }
 
-    function existing() {
-      return resource.data;
+    function isValidString(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
     }
 
-    function isValidId(id) {
-      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    function userPath(uid) {
+      return /databases/$(database)/documents/users/$(uid);
     }
 
-    function isValidTimestamp(ts) {
-      return ts is timestamp && ts <= request.time;
+    function hasUserProfile() {
+      return isSignedIn() && exists(userPath(request.auth.uid));
     }
 
-    // Owner bootstrap admin (verified email check prevents spoofing)
-    function isOwnerAdmin() {
-      return isSignedIn()
-        && request.auth.token.email == 'fenetiteshome70@gmail.com'
-        && request.auth.token.email_verified == true;
+    function caller() {
+      return get(userPath(request.auth.uid)).data;
     }
 
-    function officeDoc(officeId) {
-      return get(/databases/$(database)/documents/offices/$(officeId));
+    function isApprovedUser() {
+      return hasUserProfile() && caller().status == 'approved';
     }
 
-    function officeExistsWithType(officeId, expectedType) {
-      return isValidId(officeId)
-        && exists(/databases/$(database)/documents/offices/$(officeId))
-        && officeDoc(officeId).data.type == expectedType;
+    function isApprovedRole(role) {
+      return isApprovedUser() && caller().role == role;
     }
 
-    function hasOwnStaffProfile() {
-      return exists(/databases/$(database)/documents/staffProfiles/$(request.auth.uid));
+    function isApprovedMemberOf(officeId, role) {
+      return isApprovedRole(role)
+        && caller().officeId == officeId
+        && officeIsActiveWithType(officeId, role);
     }
 
-    function ownStaffProfile() {
-      return get(/databases/$(database)/documents/staffProfiles/$(request.auth.uid)).data;
+    function isApprovedManagerOf(officeId, role) {
+      return isApprovedMemberOf(officeId, role) && caller().level == 'manager';
     }
 
-    function isActiveMemberOf(officeId, expectedRole) {
-      return isSignedIn()
-        && hasOwnStaffProfile()
-        && ownStaffProfile().status == 'active'
-        && ownStaffProfile().officeId == officeId
-        && ownStaffProfile().role == expectedRole;
+    function officeIsActiveWithType(officeId, expectedType) {
+      let officePath = /databases/$(database)/documents/offices/$(officeId);
+      return exists(officePath)
+        && get(officePath).data.active == true
+        && get(officePath).data.type == expectedType;
     }
 
-    function isActiveManagerOf(officeId) {
-      return isSignedIn()
-        && hasOwnStaffProfile()
-        && ownStaffProfile().status == 'active'
-        && ownStaffProfile().level == 'manager'
-        && ownStaffProfile().officeId == officeId;
-    }
-
-    // ------------------------------------------------------------------------
-    // Validation Blueprints (called on both create and update)
-    // ------------------------------------------------------------------------
-    function isValidOffice(data) {
-      return data.keys().hasAll(['name', 'type', 'city', 'createdAt'])
-        && data.keys().hasOnly(['name', 'type', 'city', 'createdAt'])
-        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
-        && data.type in ['bank', 'city_admin']
-        && data.city is string && data.city.size() >= 2 && data.city.size() <= 80
-        && isValidTimestamp(data.createdAt);
-    }
-
-    function isValidStaffProfile(data) {
-      return data.keys().hasAll(['userId', 'fullName', 'role', 'level', 'status', 'officeId', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['userId', 'fullName', 'role', 'level', 'status', 'officeId', 'approvedBy', 'approvedAt', 'createdAt', 'updatedAt'])
-        && isValidId(data.userId)
-        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
-        && data.role in ['bank', 'city_admin']
-        && data.level in ['staff', 'manager']
-        && data.status in ['pending', 'active', 'rejected']
-        && isValidId(data.officeId)
-        && (!('approvedBy' in data) || isValidId(data.approvedBy))
-        && (!('approvedAt' in data) || isValidTimestamp(data.approvedAt))
-        && isValidTimestamp(data.createdAt)
-        && isValidTimestamp(data.updatedAt);
-    }
-
-    function isValidReport(data) {
-      return data.keys().hasAll([
-          'reporterUid', 'denomination', 'serialNumber', 'locationText', 'notes',
-          'bankOfficeId', 'cityOfficeId', 'status', 'bankOutcome',
-          'bankNotes', 'cityNotes', 'createdAt', 'updatedAt'
-        ])
-        && data.keys().hasOnly([
-          'reporterUid', 'denomination', 'serialNumber', 'lat', 'lng', 'locationText', 'notes',
-          'bankOfficeId', 'cityOfficeId', 'status', 'bankOutcome',
-          'bankNotes', 'bankReviewedBy', 'bankReviewedAt',
-          'cityNotes', 'cityUpdatedBy', 'cityUpdatedAt',
-          'createdAt', 'updatedAt'
-        ])
-        && isValidId(data.reporterUid)
-        && data.denomination is int && data.denomination in [10, 50, 100, 200]
-        && data.serialNumber is string && data.serialNumber.size() <= 64
-        && (!('lat' in data) || (data.lat is number && data.lat >= -90 && data.lat <= 90))
-        && (!('lng' in data) || (data.lng is number && data.lng >= -180 && data.lng <= 180))
-        && data.locationText is string && data.locationText.size() <= 200
-        && data.notes is string && data.notes.size() <= 1000
-        && isValidId(data.bankOfficeId)
-        && isValidId(data.cityOfficeId)
-        && data.status in ['submitted', 'bank_verified', 'investigating', 'closed']
-        && data.bankOutcome in ['pending', 'genuine', 'counterfeit']
-        && data.bankNotes is string && data.bankNotes.size() <= 500
-        && (!('bankReviewedBy' in data) || isValidId(data.bankReviewedBy))
-        && (!('bankReviewedAt' in data) || isValidTimestamp(data.bankReviewedAt))
-        && data.cityNotes is string && data.cityNotes.size() <= 500
-        && (!('cityUpdatedBy' in data) || isValidId(data.cityUpdatedBy))
-        && (!('cityUpdatedAt' in data) || isValidTimestamp(data.cityUpdatedAt))
-        && isValidTimestamp(data.createdAt)
-        && isValidTimestamp(data.updatedAt);
-    }
-
-    function isValidReportLimit(data) {
-      return data.keys().hasAll(['userId', 'lastReportAt', 'reportCount'])
-        && data.keys().hasOnly(['userId', 'lastReportAt', 'reportCount'])
-        && isValidId(data.userId)
-        && isValidTimestamp(data.lastReportAt)
-        && data.reportCount is int && data.reportCount >= 1;
-    }
-
-    function isValidCityAlert(data) {
-      return data.keys().hasAll(['cityOfficeId', 'title', 'message', 'severity', 'createdBy', 'createdAt'])
-        && data.keys().hasOnly(['cityOfficeId', 'title', 'message', 'severity', 'createdBy', 'createdAt'])
-        && isValidId(data.cityOfficeId)
-        && data.title is string && data.title.size() >= 3 && data.title.size() <= 140
-        && data.message is string && data.message.size() >= 5 && data.message.size() <= 1000
-        && data.severity in ['info', 'warning', 'critical']
-        && isValidId(data.createdBy)
-        && isValidTimestamp(data.createdAt);
-    }
-
-    function reportLimitUpdatedAtomically(uid) {
-      let limitPath = /databases/$(database)/documents/reportLimits/$(uid);
-      return existsAfter(limitPath)
-        && getAfter(limitPath).data.userId == uid
-        && isValidTimestamp(getAfter(limitPath).data.lastReportAt)
-        && (
-          (!exists(limitPath) && getAfter(limitPath).data.reportCount == 1)
-          || (
-            exists(limitPath)
-            && getAfter(limitPath).data.reportCount == get(limitPath).data.reportCount + 1
-            && request.time >= get(limitPath).data.lastReportAt + duration.value(30, 's')
-          )
-        );
-    }
-
-    // ------------------------------------------------------------------------
-    // /offices/{officeId}
-    // ------------------------------------------------------------------------
+    // ---------- /offices/{officeId} ----------
+    // Owner manages offices directly in Firebase Console.
     match /offices/{officeId} {
-      allow get: if isValidId(officeId);
-      allow list: if true;
-      allow create: if isOwnerAdmin() && isValidId(officeId) && isValidOffice(incoming());
-      allow update: if isOwnerAdmin() && isValidId(officeId) && isValidOffice(incoming())
-        && incoming().createdAt == existing().createdAt
-        && incoming().type == existing().type;
-      allow delete: if isOwnerAdmin() && isValidId(officeId);
+      allow read: if resource.data.active == true
+        || (hasUserProfile() && caller().officeId == officeId);
+      allow write: if false;
     }
 
-    // ------------------------------------------------------------------------
-    // /staffProfiles/{userId}
-    // ------------------------------------------------------------------------
-    match /staffProfiles/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && (
-        isOwnerAdmin()
-        || request.auth.uid == userId
-        || isActiveManagerOf(existing().officeId)
-      );
+    // ---------- /users/{uid} ----------
+    match /users/{uid} {
+      // Users read their own doc; approved manager reads only users of the same office & role.
+      allow get: if isOwner(uid)
+        || isApprovedManagerOf(resource.data.officeId, resource.data.role);
 
-      allow list: if isSignedIn() && (
-        isOwnerAdmin()
-        || existing().userId == request.auth.uid
-        || isActiveManagerOf(existing().officeId)
-      );
+      allow list: if isApprovedManagerOf(resource.data.officeId, resource.data.role);
 
-      allow create: if isSignedIn()
-        && isValidId(userId)
-        && isValidStaffProfile(incoming())
-        && incoming().userId == userId
-        && exists(/databases/$(database)/documents/offices/$(incoming().officeId))
-        && incoming().role == officeDoc(incoming().officeId).data.type
-        && (
-          isOwnerAdmin()
-          || (
-            request.auth.uid == userId
-            && incoming().level == 'staff'
-            && incoming().status == 'pending'
-            && !('approvedBy' in incoming())
-            && !('approvedAt' in incoming())
-          )
-        );
+      // Self-registration is strictly limited to pending staff in an active matching office.
+      // Owner creates first managers directly in Firebase Console.
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly([
+          'uid', 'email', 'displayName', 'role', 'level',
+          'officeId', 'status', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'uid', 'email', 'displayName', 'role', 'level',
+          'officeId', 'status', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.uid == request.auth.uid
+        && isValidString(request.resource.data.email, 3, 254)
+        && request.resource.data.email == request.auth.token.email
+        && request.auth.token.email_verified == true
+        && isValidString(request.resource.data.displayName, 1, 120)
+        && request.resource.data.role in ['bank', 'city_admin']
+        && request.resource.data.level == 'staff'
+        && request.resource.data.status == 'pending'
+        && isValidString(request.resource.data.officeId, 1, 100)
+        && officeIsActiveWithType(request.resource.data.officeId, request.resource.data.role)
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
 
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && isValidStaffProfile(incoming())
-        && incoming().userId == existing().userId
-        && incoming().role == existing().role
-        && incoming().officeId == existing().officeId
-        && incoming().createdAt == existing().createdAt
-        && (
-          // Action 1: Owner admin may promote/update first manager or status
-          (isOwnerAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'level', 'status', 'approvedBy', 'approvedAt', 'updatedAt']))
-          // Action 2: Active manager of the SAME office approves or rejects pending staff (never self)
-          || (
-            request.auth.uid != userId
-            && isActiveManagerOf(existing().officeId)
-            && existing().status == 'pending'
-            && incoming().status in ['active', 'rejected']
-            && incoming().level == existing().level
-            && incoming().fullName == existing().fullName
-            && incoming().approvedBy == request.auth.uid
-            && isValidTimestamp(incoming().approvedAt)
-            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'approvedBy', 'approvedAt', 'updatedAt'])
-          )
-          // Action 3: Self may edit display name only (never role, level, status, or office)
-          || (
-            request.auth.uid == userId
-            && incoming().level == existing().level
-            && incoming().status == existing().status
-            && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'updatedAt'])
+      allow update: if (
+          // Self-update: may edit displayName only; NEVER role, level, officeId, status, uid, email, createdAt.
+          isOwner(uid)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['displayName', 'updatedAt'])
+          && isValidString(request.resource.data.displayName, 1, 120)
+          && request.resource.data.updatedAt == request.time
+        ) || (
+          // Approved manager of same office & role may approve/reject pending staff,
+          // or disable an approved staff member who leaves. Cannot modify self or other managers.
+          request.auth.uid != uid
+          && isApprovedManagerOf(resource.data.officeId, resource.data.role)
+          && resource.data.level == 'staff'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'updatedAt'])
+          && request.resource.data.updatedAt == request.time
+          && (
+            (resource.data.status == 'pending' && request.resource.data.status in ['approved', 'rejected'])
+            || (resource.data.status == 'approved' && request.resource.data.status == 'disabled')
           )
         );
 
       allow delete: if false;
     }
 
-    // ------------------------------------------------------------------------
-    // /reportLimits/{userId}
-    // ------------------------------------------------------------------------
-    match /reportLimits/{userId} {
-      allow get: if isSignedIn() && isValidId(userId) && request.auth.uid == userId;
-      allow list: if false;
-      allow create: if isSignedIn()
-        && isValidId(userId)
-        && request.auth.uid == userId
-        && isValidReportLimit(incoming())
-        && incoming().userId == userId
-        && incoming().reportCount == 1;
-      allow update: if isSignedIn()
-        && isValidId(userId)
-        && request.auth.uid == userId
-        && isValidReportLimit(incoming())
-        && incoming().userId == existing().userId
-        && incoming().reportCount == existing().reportCount + 1
-        && request.time >= existing().lastReportAt + duration.value(30, 's')
-        && incoming().diff(existing()).affectedKeys().hasOnly(['lastReportAt', 'reportCount']);
-      allow delete: if false;
-    }
-
-    // ------------------------------------------------------------------------
-    // /reports/{reportId}
-    // ------------------------------------------------------------------------
+    // ---------- /reports/{reportId} ----------
     match /reports/{reportId} {
-      allow get: if isSignedIn() && isValidId(reportId) && (
-        isOwnerAdmin()
-        || existing().reporterUid == request.auth.uid
-        || isActiveMemberOf(existing().bankOfficeId, 'bank')
-        || isActiveMemberOf(existing().cityOfficeId, 'city_admin')
-      );
+      allow read: if (isSignedIn() && resource.data.reporterUid == request.auth.uid)
+        || isApprovedMemberOf(resource.data.bankOfficeId, 'bank')
+        || isApprovedMemberOf(resource.data.cityOfficeId, 'city_admin');
 
-      allow list: if isSignedIn() && (
-        isOwnerAdmin()
-        || existing().reporterUid == request.auth.uid
-        || isActiveMemberOf(existing().bankOfficeId, 'bank')
-        || isActiveMemberOf(existing().cityOfficeId, 'city_admin')
-      );
-
+      // Requires an atomic rate-limit write naming THIS exact reportId.
+      // Because reportRateLimits/{uid} holds a single lastReportId, one batch cannot create multiple reports.
       allow create: if isSignedIn()
-        && isValidId(reportId)
-        && isValidReport(incoming())
-        && incoming().reporterUid == request.auth.uid
-        && incoming().status == 'submitted'
-        && incoming().bankOutcome == 'pending'
-        && incoming().bankNotes == ''
-        && incoming().cityNotes == ''
-        && !('bankReviewedBy' in incoming())
-        && !('bankReviewedAt' in incoming())
-        && !('cityUpdatedBy' in incoming())
-        && !('cityUpdatedAt' in incoming())
-        && officeExistsWithType(incoming().bankOfficeId, 'bank')
-        && officeExistsWithType(incoming().cityOfficeId, 'city_admin')
-        && reportLimitUpdatedAtomically(request.auth.uid);
+        && request.resource.data.keys().hasOnly([
+          'reporterUid', 'denomination', 'serialNumber', 'confidence',
+          'locationText', 'latitude', 'longitude', 'notes',
+          'bankOfficeId', 'cityOfficeId', 'status',
+          'scannedAt', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'reporterUid', 'denomination', 'serialNumber', 'confidence',
+          'locationText', 'bankOfficeId', 'cityOfficeId', 'status',
+          'scannedAt', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.denomination in [10, 50, 100, 200]
+        && isValidString(request.resource.data.serialNumber, 0, 64)
+        && request.resource.data.confidence is number
+        && request.resource.data.confidence >= 0
+        && request.resource.data.confidence <= 1
+        && isValidString(request.resource.data.locationText, 1, 300)
+        && (!('latitude' in request.resource.data) || (
+          request.resource.data.latitude is number
+          && request.resource.data.latitude >= -90
+          && request.resource.data.latitude <= 90
+        ))
+        && (!('longitude' in request.resource.data) || (
+          request.resource.data.longitude is number
+          && request.resource.data.longitude >= -180
+          && request.resource.data.longitude <= 180
+        ))
+        && (!('notes' in request.resource.data) || isValidString(request.resource.data.notes, 0, 1000))
+        && isValidString(request.resource.data.bankOfficeId, 1, 100)
+        && officeIsActiveWithType(request.resource.data.bankOfficeId, 'bank')
+        && isValidString(request.resource.data.cityOfficeId, 1, 100)
+        && officeIsActiveWithType(request.resource.data.cityOfficeId, 'city_admin')
+        && request.resource.data.status == 'submitted'
+        && request.resource.data.scannedAt is timestamp
+        && request.resource.data.scannedAt <= request.time
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time
+        && existsAfter(/databases/$(database)/documents/reportRateLimits/$(request.auth.uid))
+        && getAfter(/databases/$(database)/documents/reportRateLimits/$(request.auth.uid)).data.lastReportId == reportId
+        && getAfter(/databases/$(database)/documents/reportRateLimits/$(request.auth.uid)).data.lastReportAt == request.time;
 
-      allow update: if isSignedIn()
-        && isValidId(reportId)
-        && isValidReport(incoming())
-        && incoming().reporterUid == existing().reporterUid
-        && incoming().denomination == existing().denomination
-        && incoming().serialNumber == existing().serialNumber
-        && incoming().locationText == existing().locationText
-        && incoming().notes == existing().notes
-        && incoming().bankOfficeId == existing().bankOfficeId
-        && incoming().cityOfficeId == existing().cityOfficeId
-        && incoming().createdAt == existing().createdAt
-        && (
-          isOwnerAdmin()
-          // Bank review action (submitted -> bank_verified if counterfeit, submitted -> closed if genuine)
-          || (
-            existing().status == 'submitted'
-            && isActiveMemberOf(existing().bankOfficeId, 'bank')
-            && (
-              (incoming().bankOutcome == 'counterfeit' && incoming().status == 'bank_verified')
-              || (incoming().bankOutcome == 'genuine' && incoming().status == 'closed')
-            )
-            && incoming().bankReviewedBy == request.auth.uid
-            && isValidTimestamp(incoming().bankReviewedAt)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'bankOutcome', 'bankNotes', 'bankReviewedBy', 'bankReviewedAt', 'updatedAt'
-            ])
+      allow update: if (
+          // Approved bank member of the assigned bank office:
+          // submitted -> bank_verified (counterfeit) OR submitted -> closed (genuine).
+          isApprovedMemberOf(resource.data.bankOfficeId, 'bank')
+          && resource.data.status == 'submitted'
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'bankDecision', 'bankNotes', 'bankUpdatedByUid', 'updatedAt'
+          ])
+          && request.resource.data.diff(resource.data).affectedKeys().hasAll([
+            'status', 'updatedAt'
+          ])
+          && request.resource.data.bankUpdatedByUid == request.auth.uid
+          && request.resource.data.updatedAt == request.time
+          && (!('bankNotes' in request.resource.data) || isValidString(request.resource.data.bankNotes, 0, 1000))
+          && (
+            (request.resource.data.bankDecision == 'counterfeit' && request.resource.data.status == 'bank_verified')
+            || (request.resource.data.bankDecision == 'genuine' && request.resource.data.status == 'closed')
           )
-          // City admin action (bank_verified -> investigating/closed, investigating -> closed)
-          || (
-            existing().status in ['bank_verified', 'investigating']
-            && isActiveMemberOf(existing().cityOfficeId, 'city_admin')
-            && (
-              (existing().status == 'bank_verified' && incoming().status in ['investigating', 'closed'])
-              || (existing().status == 'investigating' && incoming().status == 'closed')
-            )
-            && incoming().cityUpdatedBy == request.auth.uid
-            && isValidTimestamp(incoming().cityUpdatedAt)
-            && incoming().diff(existing()).affectedKeys().hasOnly([
-              'status', 'cityNotes', 'cityUpdatedBy', 'cityUpdatedAt', 'updatedAt'
-            ])
+        ) || (
+          // Approved city_admin member of the assigned city office:
+          // bank_verified -> investigating | closed, OR investigating -> closed.
+          // Cannot edit bank fields or original report details.
+          isApprovedMemberOf(resource.data.cityOfficeId, 'city_admin')
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'status', 'cityNotes', 'cityUpdatedByUid', 'updatedAt'
+          ])
+          && request.resource.data.diff(resource.data).affectedKeys().hasAll([
+            'status', 'updatedAt'
+          ])
+          && request.resource.data.cityUpdatedByUid == request.auth.uid
+          && request.resource.data.updatedAt == request.time
+          && (!('cityNotes' in request.resource.data) || isValidString(request.resource.data.cityNotes, 0, 1000))
+          && (
+            (resource.data.status == 'bank_verified' && request.resource.data.status in ['investigating', 'closed'])
+            || (resource.data.status == 'investigating' && request.resource.data.status == 'closed')
           )
         );
 
       allow delete: if false;
     }
 
-    // ------------------------------------------------------------------------
-    // /cityAlerts/{alertId}
-    // ------------------------------------------------------------------------
-    match /cityAlerts/{alertId} {
-      allow get: if isValidId(alertId);
-      allow list: if true;
+    // ---------- /reportRateLimits/{uid} ----------
+    // Enforces 60-second cooldown and binds each write to one reportId created in the same batch.
+    match /reportRateLimits/{uid} {
+      allow get: if isOwner(uid);
+      allow list: if false;
 
-      allow create: if isSignedIn()
-        && isValidId(alertId)
-        && isValidCityAlert(incoming())
-        && incoming().createdBy == request.auth.uid
-        && officeExistsWithType(incoming().cityOfficeId, 'city_admin')
-        && (
-          isOwnerAdmin()
-          || isActiveMemberOf(incoming().cityOfficeId, 'city_admin')
-        );
+      allow create: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['lastReportId', 'lastReportAt'])
+        && request.resource.data.keys().hasAll(['lastReportId', 'lastReportAt'])
+        && isValidString(request.resource.data.lastReportId, 1, 150)
+        && request.resource.data.lastReportAt == request.time
+        && existsAfter(/databases/$(database)/documents/reports/$(request.resource.data.lastReportId));
 
-      allow update: if false;
+      allow update: if isOwner(uid)
+        && request.resource.data.keys().hasOnly(['lastReportId', 'lastReportAt'])
+        && request.resource.data.keys().hasAll(['lastReportId', 'lastReportAt'])
+        && isValidString(request.resource.data.lastReportId, 1, 150)
+        && request.resource.data.lastReportAt == request.time
+        && request.time >= resource.data.lastReportAt + duration.value(60, 's')
+        && existsAfter(/databases/$(database)/documents/reports/$(request.resource.data.lastReportId));
 
-      allow delete: if isSignedIn()
-        && isValidId(alertId)
-        && (
-          isOwnerAdmin()
-          || isActiveManagerOf(existing().cityOfficeId)
-        );
+      allow delete: if false;
+    }
+
+    // ---------- /alerts/{alertId} ----------
+    match /alerts/{alertId} {
+      allow read: if resource.data.active == true
+        || isApprovedMemberOf(resource.data.cityOfficeId, 'city_admin');
+
+      allow create: if isApprovedMemberOf(request.resource.data.cityOfficeId, 'city_admin')
+        && request.resource.data.keys().hasOnly([
+          'title', 'titleAm', 'message', 'messageAm',
+          'cityOfficeId', 'city', 'severity',
+          'denomination', 'relatedSerial', 'active',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && request.resource.data.keys().hasAll([
+          'title', 'message', 'cityOfficeId', 'city',
+          'severity', 'active', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidString(request.resource.data.title, 1, 140)
+        && (!('titleAm' in request.resource.data) || isValidString(request.resource.data.titleAm, 0, 140))
+        && isValidString(request.resource.data.message, 1, 1000)
+        && (!('messageAm' in request.resource.data) || isValidString(request.resource.data.messageAm, 0, 1000))
+        && isValidString(request.resource.data.city, 1, 80)
+        && request.resource.data.city == get(/databases/$(database)/documents/offices/$(request.resource.data.cityOfficeId)).data.city
+        && request.resource.data.severity in ['low', 'medium', 'high', 'critical']
+        && (!('denomination' in request.resource.data) || request.resource.data.denomination in [10, 50, 100, 200])
+        && (!('relatedSerial' in request.resource.data) || isValidString(request.resource.data.relatedSerial, 0, 64))
+        && request.resource.data.active is bool
+        && request.resource.data.createdByUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.updatedAt == request.time;
+
+      // Only an approved city_admin manager of that office can update an alert. Staff can create only.
+      allow update: if isApprovedManagerOf(resource.data.cityOfficeId, 'city_admin')
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'title', 'titleAm', 'message', 'messageAm',
+          'severity', 'denomination', 'relatedSerial', 'active', 'updatedAt'
+        ])
+        && isValidString(request.resource.data.title, 1, 140)
+        && (!('titleAm' in request.resource.data) || isValidString(request.resource.data.titleAm, 0, 140))
+        && isValidString(request.resource.data.message, 1, 1000)
+        && (!('messageAm' in request.resource.data) || isValidString(request.resource.data.messageAm, 0, 1000))
+        && request.resource.data.severity in ['low', 'medium', 'high', 'critical']
+        && (!('denomination' in request.resource.data) || request.resource.data.denomination in [10, 50, 100, 200])
+        && (!('relatedSerial' in request.resource.data) || isValidString(request.resource.data.relatedSerial, 0, 64))
+        && request.resource.data.active is bool
+        && request.resource.data.updatedAt == request.time;
+
+      allow delete: if false;
+    }
+
+    // Default deny for everything else.
+    match /{document=**} {
+      allow read, write: if false;
     }
   }
 }

@@ -4,6 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.domain.model.ClassificationResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.tensorflow.lite.Interpreter
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -12,7 +17,12 @@ import java.nio.channels.FileChannel
 
 class BanknoteClassifier(private val context: Context) {
 
+    private val interpreterLock = Any()
+    private val initScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
     private var interpreter: Interpreter? = null
+    @Volatile
+    private var isClosed = false
     private val modelFileName = "Dense121_best_weights_mixed-III.tflite"
 
     companion object {
@@ -28,28 +38,62 @@ class BanknoteClassifier(private val context: Context) {
     }
 
     init {
-        initInterpreter()
+        initScope.launch {
+            initInterpreter()
+        }
     }
 
     /**
      * Initializes the TFLite interpreter by loading the model file from assets.
      */
     private fun initInterpreter() {
-        try {
-            val assetFileDescriptor = context.assets.openFd(modelFileName)
-            val inputStream = FileInputStream(assetFileDescriptor.fileDescriptor)
-            val fileChannel = inputStream.channel
-            val startOffset = assetFileDescriptor.startOffset
-            val declaredLength = assetFileDescriptor.declaredLength
-            val modelBuffer = fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength)
+        if (isClosed) return
+        val assetPath = findModelAssetPath()
+        if (assetPath == null) {
+            Log.i(TAG, "TFLite model ($modelFileName) not bundled in assets; model unavailable")
+            return
+        }
 
-            val options = Interpreter.Options().apply {
-                setNumThreads(4)
+        try {
+            context.assets.openFd(assetPath).use { assetFileDescriptor ->
+                FileInputStream(assetFileDescriptor.fileDescriptor).use { inputStream ->
+                    val fileChannel = inputStream.channel
+                    val startOffset = assetFileDescriptor.startOffset
+                    val declaredLength = assetFileDescriptor.declaredLength
+                    val modelBuffer = fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength)
+
+                    val options = Interpreter.Options().apply {
+                        setNumThreads(4)
+                    }
+                    val created = Interpreter(modelBuffer, options)
+                    synchronized(interpreterLock) {
+                        if (isClosed) {
+                            created.close()
+                        } else {
+                            interpreter = created
+                            Log.i(TAG, "DenseNet121 TFLite Model loaded successfully from assets: $assetPath")
+                        }
+                    }
+                }
             }
-            interpreter = Interpreter(modelBuffer, options)
-            Log.i(TAG, "DenseNet121 TFLite Model loaded successfully from assets: $modelFileName")
         } catch (e: Exception) {
-            Log.e(TAG, "Could not initialize TFLite model from assets", e)
+            Log.w(TAG, "Could not initialize TFLite model from assets", e)
+        }
+    }
+
+    private fun findModelAssetPath(): String? {
+        return try {
+            val rootAssets = context.assets.list("").orEmpty()
+            if (modelFileName in rootAssets) {
+                return modelFileName
+            }
+            val modelDirAssets = context.assets.list("models").orEmpty()
+            if (modelFileName in modelDirAssets) {
+                return "models/$modelFileName"
+            }
+            null
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -204,7 +248,11 @@ class BanknoteClassifier(private val context: Context) {
      * Closes the TFLite interpreter and releases resources.
      */
     fun close() {
-        interpreter?.close()
-        interpreter = null
+        synchronized(interpreterLock) {
+            isClosed = true
+            initScope.cancel()
+            interpreter?.close()
+            interpreter = null
+        }
     }
 }

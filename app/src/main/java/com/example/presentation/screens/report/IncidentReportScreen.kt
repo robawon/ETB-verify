@@ -1,6 +1,7 @@
 package com.example.presentation.screens.report
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.local.IncidentReportEntity
@@ -26,22 +28,23 @@ import com.example.domain.model.ClassificationResult
 import com.example.domain.report.ReportData
 import com.example.domain.report.buildReportPdf
 import com.example.domain.report.shareReportPdf
+import com.example.presentation.components.GlowingAppBackground
+import com.example.presentation.components.LocationPermissionStatus
+import com.example.presentation.components.PermissionNotice
 import com.example.presentation.components.TopShieldBar
+import com.example.presentation.components.getCurrentLatLng
+import com.example.presentation.components.hasLocationPermission
+import com.example.presentation.components.openAppSettings
+import com.example.presentation.components.rememberLocationPermissionRequester
 import com.example.presentation.localization.LocalAppLanguage
 import com.example.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import com.example.presentation.components.LocationPermissionStatus
-import com.example.presentation.components.PermissionNotice
-import com.example.presentation.components.getCurrentLatLng
-import com.example.presentation.components.hasLocationPermission
-import com.example.presentation.components.openAppSettings
-import com.example.presentation.components.rememberLocationPermissionRequester
 import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Composable screen for submitting an incident report about a counterfeit banknote.
+ * Composable screen for submitting a report about a suspected fake banknote.
  */
 @Composable
 fun IncidentReportScreen(
@@ -55,6 +58,7 @@ fun IncidentReportScreen(
     val coroutineScope = rememberCoroutineScope()
     val langManager = LocalAppLanguage.current
     val isAm = langManager.isAmharic()
+    val colors = ETBTheme.colors
 
     var denomination by remember { mutableIntStateOf(initialDenom) }
     var serialNumber by remember { mutableStateOf(initialSerial) }
@@ -65,7 +69,6 @@ fun IncidentReportScreen(
     var isSuccess by remember { mutableStateOf(false) }
     var isBuildingPdf by remember { mutableStateOf(false) }
 
-    // --- Real GPS for the report ---
     var gpsLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
     var locationProblem by remember { mutableStateOf<String?>(null) }
     var locationPermanentlyDenied by remember { mutableStateOf(false) }
@@ -82,18 +85,20 @@ fun IncidentReportScreen(
                 locationPermanentlyDenied = false
             } else {
                 locationProblem = if (isAm) {
-                    "አካባቢዎን ማግኘት አልተቻለም። አካባቢ (GPS) መብራቱን ያረጋግጡ። ያለ እሱም ሪፖርት ማስገባት ይችላሉ።"
+                    // [AM-REVIEW]
+                    "አካባቢዎን ማግኘት አልተቻለም። GPS መብራቱን ያረጋግጡ። ያለ እሱም ሪፖርት መላክ ይችላሉ።"
                 } else {
-                    "Couldn't get your location. Make sure location (GPS) is turned on. You can still submit without it."
+                    "Couldn't get your location. Make sure GPS is turned on. You can still send without it."
                 }
             }
         }
     }
 
     val deniedMessage = if (isAm) {
-        "አካባቢ ፈቃድ አልተሰጠም። ሪፖርቱ ከቦታ መረጃ ውጭ ይላካል። ያለ እሱም ሪፖርት ማስገባት ይችላሉ።"
+        // [AM-REVIEW]
+        "አካባቢ ፈቃድ አልተሰጠም። ሪፖርቱ ያለ ቦታ መለያ ይላካል።"
     } else {
-        "Location access was denied, so this report will not carry a GPS tag. You can still submit it."
+        "Location access was denied, so this report will not include GPS coordinates. You can still send it."
     }
 
     val requestLocation = rememberLocationPermissionRequester { status ->
@@ -110,64 +115,78 @@ fun IncidentReportScreen(
         }
     }
 
-    // Ask once when the screen opens
     LaunchedEffect(Unit) {
         if (hasLocationPermission(context)) locateMe() else requestLocation()
     }
 
-    Scaffold(
-        topBar = {
-            TopShieldBar(
-                title = if (isAm) "የአስመሳይ ብር ሪፖርት" else "Report Counterfeit",
-                subtitle = "Federal Fraud Database Intake",
-                showBack = true,
-                onBackClick = onBackClick
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.surface,
+    GlowingAppBackground {
+        Scaffold(
+            topBar = {
+                TopShieldBar(
+                    title = if (isAm) "ሀሰተኛ ሪፖርት" else "Report a Fake",
+                    // [AM-REVIEW]
+                    subtitle = if (isAm) "ቦታውንና ዝርዝሩን ያጋሩ" else "Share location and details",
+                    showBack = true,
+                    onBackClick = onBackClick
+                )
+            },
+            containerColor = Color.Transparent,
         bottomBar = {
-            Surface(
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 6.dp,
-                modifier = Modifier.fillMaxWidth().navigationBarsPadding().padding(16.dp)
-            ) {
-                Button(
-                    onClick = {
-                        isSubmitting = true
-                        coroutineScope.launch {
-                            val incident = IncidentReportEntity(
-                                denomination = denomination,
-                                serialNumber = serialNumber.ifBlank { "UNKNOWN" },
-                                riskLevel = "CRITICAL",
-                                subCity = subCity,
-                                latitude = gpsLocation?.first ?: 9.0345,
-                                longitude = gpsLocation?.second ?: 38.7360,
-                                notes = notes,
-                                isAnonymous = isAnonymous
-                            )
-                            onSubmitReport(incident)
-                            isSubmitting = false
-                            isSuccess = true
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = EthioRed),
-                    shape = RoundedCornerShape(12.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(52.dp)
-                        .testTag("submit_report_button")
+            if (!isSuccess) {
+                Surface(
+                    color = colors.card,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    if (isSubmitting) {
-                        CircularProgressIndicator(color = Color.White, modifier = Modifier.size(20.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(Icons.Default.Send, contentDescription = null, tint = Color.White)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = if (isAm) "ሪፖርቱን በይፋ አስገባ" else "Submit Forensic Report",
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White,
-                            fontSize = 15.sp
-                        )
+                    Column(modifier = Modifier.navigationBarsPadding()) {
+                        HorizontalDivider(color = colors.border, thickness = 1.dp)
+                        Box(modifier = Modifier.padding(16.dp)) {
+                            Button(
+                                onClick = {
+                                    isSubmitting = true
+                                    coroutineScope.launch {
+                                        val incident = IncidentReportEntity(
+                                            denomination = denomination,
+                                            serialNumber = serialNumber.ifBlank { "UNKNOWN" },
+                                            riskLevel = "CRITICAL",
+                                            subCity = subCity,
+                                            latitude = gpsLocation?.first ?: 9.0345,
+                                            longitude = gpsLocation?.second ?: 38.7360,
+                                            notes = notes,
+                                            isAnonymous = isAnonymous
+                                        )
+                                        onSubmitReport(incident)
+                                        isSubmitting = false
+                                        isSuccess = true
+                                    }
+                                },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = BrandLime,
+                                    contentColor = BrandInk
+                                ),
+                                shape = RoundedCornerShape(18.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(56.dp)
+                                    .testTag("submit_report_button")
+                            ) {
+                                if (isSubmitting) {
+                                    CircularProgressIndicator(
+                                        color = BrandInk,
+                                        modifier = Modifier.size(20.dp),
+                                        strokeWidth = 2.dp
+                                    )
+                                } else {
+                                    Icon(Icons.Default.Send, contentDescription = null, modifier = Modifier.size(20.dp))
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        // [AM-REVIEW]
+                                        text = if (isAm) "ሪፖርቱን ላክ" else "Send Report",
+                                        fontWeight = FontWeight.Bold,
+                                        fontSize = 15.sp
+                                    )
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -182,9 +201,9 @@ fun IncidentReportScreen(
                 contentAlignment = Alignment.Center
             ) {
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = SurfaceContainerLowest,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, EthioGreen),
+                    shape = RoundedCornerShape(24.dp),
+                    color = colors.card,
+                    border = BorderStroke(1.5.dp, colors.genuineBorder),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -193,48 +212,63 @@ fun IncidentReportScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(60.dp)
+                                .size(64.dp)
                                 .clip(CircleShape)
-                                .background(BadgeAuthenticBg),
+                                .background(colors.genuineBg)
+                                .border(1.dp, colors.genuineBorder, CircleShape),
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Default.CheckCircle, contentDescription = null, tint = EthioGreen, modifier = Modifier.size(36.dp))
+                            Icon(
+                                Icons.Default.CheckCircle,
+                                contentDescription = null,
+                                tint = colors.genuineFg,
+                                modifier = Modifier.size(36.dp)
+                            )
                         }
 
                         Spacer(modifier = Modifier.height(16.dp))
 
                         Text(
-                            text = if (isAm) "ሪፖርቱ በተሳካ ሁኔታ ተልኳል!" else "Report Filed Successfully!",
-                            fontWeight = FontWeight.ExtraBold,
-                            fontSize = 18.sp
+                            // [AM-REVIEW]
+                            text = if (isAm) "ሪፖርቱ ተቀምጧል" else "Report Saved",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 20.sp,
+                            color = colors.textPrimary
                         )
+                        Spacer(modifier = Modifier.height(4.dp))
                         Text(
-                            text = "Reference Case: #ETH-2026-${System.currentTimeMillis() % 10000}",
-                            color = MaterialTheme.colorScheme.outline,
+                            text = "Ref: #ETB-${System.currentTimeMillis() % 10000}",
+                            color = colors.textSecondary,
                             fontSize = 12.sp
                         )
 
                         Spacer(modifier = Modifier.height(10.dp))
 
                         Text(
+                            // [AM-REVIEW]
                             text = if (isAm)
-                                "የመረጃው ዝርዝር ለፌዴራል ፖሊስና ለብሔራዊ ባንክ ተላልፏል። ማህበረሰቡን ስለጠበቁ እናመሰግናለን።"
+                                "ማህበረሰቡን ስለጠበቁ እናመሰግናለን። ሪፖርትዎን በPDF ለፖሊስ ወይም ለባንክ ማጋራት ይችላሉ።"
                             else
-                                "Incident telemetry dispatched to National Bank of Ethiopia and local law enforcement fraud response team.",
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                "Thank you for helping protect your community. You can share this report as a PDF with local police or your bank.",
+                            fontSize = 13.sp,
+                            lineHeight = 19.sp,
+                            color = colors.textSecondary,
+                            textAlign = TextAlign.Center
                         )
 
                         Spacer(modifier = Modifier.height(20.dp))
 
                         Button(
                             onClick = onBackClick,
-                            colors = ButtonDefaults.buttonColors(containerColor = EthioGreen),
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = BrandLime,
+                                contentColor = BrandInk
+                            ),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().height(52.dp)
                         ) {
-                            Text("Return to Dashboard", color = Color.White, fontWeight = FontWeight.Bold)
+                            // [AM-REVIEW]
+                            Text(if (isAm) "ወደ መነሻ ተመለስ" else "Back to Home", fontWeight = FontWeight.Bold)
                         }
 
                         Spacer(modifier = Modifier.height(10.dp))
@@ -254,14 +288,15 @@ fun IncidentReportScreen(
                                             aiVerdictCounterfeit = scanResult?.let { !it.isGenuine },
                                             aiConfidence = scanResult?.confidence,
                                             timestamp = System.currentTimeMillis(),
-                                            isAmharic = isAm
+                                            isAmharic = isAm,
+                                            imagePath = scanResult?.imagePath ?: ""
                                         )
                                         val pdfFile = buildReportPdf(context, reportData)
                                         withContext(Dispatchers.Main) {
                                             isBuildingPdf = false
                                             shareReportPdf(context, pdfFile)
                                         }
-                                    } catch (e: Exception) {
+                                    } catch (_: Exception) {
                                         withContext(Dispatchers.Main) {
                                             isBuildingPdf = false
                                             Toast.makeText(context, "Could not create the PDF", Toast.LENGTH_LONG).show()
@@ -269,17 +304,29 @@ fun IncidentReportScreen(
                                     }
                                 }
                             },
-                            shape = RoundedCornerShape(10.dp),
-                            modifier = Modifier.fillMaxWidth()
+                            border = BorderStroke(1.dp, colors.border),
+                            shape = RoundedCornerShape(16.dp),
+                            modifier = Modifier.fillMaxWidth().height(52.dp)
                         ) {
                             if (isBuildingPdf) {
-                                CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = colors.textPrimary
+                                )
                             } else {
-                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Icon(
+                                    Icons.Default.Share,
+                                    contentDescription = null,
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(18.dp)
+                                )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = if (isAm) "ሪፖርቱን በPDF አጋራ" else "Share report as PDF",
-                                    fontWeight = FontWeight.Bold
+                                    // [AM-REVIEW]
+                                    text = if (isAm) "በPDF አጋራ" else "Share as PDF",
+                                    color = colors.textPrimary,
+                                    fontWeight = FontWeight.SemiBold
                                 )
                             }
                         }
@@ -287,6 +334,15 @@ fun IncidentReportScreen(
                 }
             }
         } else {
+            val fieldColors = OutlinedTextFieldDefaults.colors(
+                focusedContainerColor = colors.card,
+                unfocusedContainerColor = colors.card,
+                focusedBorderColor = colors.textPrimary,
+                unfocusedBorderColor = colors.border,
+                focusedTextColor = colors.textPrimary,
+                unfocusedTextColor = colors.textPrimary
+            )
+
             LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
@@ -296,49 +352,61 @@ fun IncidentReportScreen(
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 item {
-                    Text(
-                        text = if (isAm) "የተጠረጠረ የብር ኖት መረጃ" else "Suspected Banknote Information",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    )
-                    Text(
-                        text = if (isAm) "ህገ-ወጥ ገንዘብን ለመግታት መረጃዎችን በጥንቃቄ ይሙሉ" else "Help protect Ethiopian financial markets by submitting forged note details.",
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            // [AM-REVIEW]
+                            text = if (isAm) "የተጠረጠረ ብር ዝርዝር" else "Suspect Note Details",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = colors.textPrimary
+                        )
+                        Text(
+                            // [AM-REVIEW]
+                            text = if (isAm) "ማህበረሰቡን ለመጠበቅ የሚያውቁትን መረጃ ያጋሩ።" else "Share what you know to help warn people nearby.",
+                            fontSize = 13.sp,
+                            color = colors.textSecondary
+                        )
+                    }
                 }
 
                 // Denomination Selector
                 item {
-                    Text("Denomination", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
-                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        // [AM-REVIEW]
+                        text = if (isAm) "የብር መጠን" else "Note Value",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        listOf(200, 100, 50).forEach { denom ->
+                        listOf(200, 100).forEach { denom ->
                             val isSelected = denomination == denom
                             Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = if (isSelected) EthioRedContainer else SurfaceContainerLow,
-                                border = androidx.compose.foundation.BorderStroke(
+                                shape = RoundedCornerShape(16.dp),
+                                color = if (isSelected) BrandLime else colors.card,
+                                border = BorderStroke(
                                     1.dp,
-                                    if (isSelected) EthioRed else MaterialTheme.colorScheme.outlineVariant
+                                    if (isSelected) BrandLime else colors.border
                                 ),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(16.dp))
                                     .clickable { denomination = denom }
                                     .testTag("report_denom_$denom")
                             ) {
                                 Box(
-                                    modifier = Modifier.padding(vertical = 10.dp),
+                                    modifier = Modifier.padding(vertical = 12.dp),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = "$denom ETB",
-                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                                        color = if (isSelected) EthioRed else MaterialTheme.colorScheme.onSurface,
-                                        fontSize = 13.sp
+                                        text = if (isAm) "$denom ብር" else "$denom ETB",
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium,
+                                        color = if (isSelected) BrandInk else colors.textPrimary,
+                                        fontSize = 14.sp
                                     )
                                 }
                             }
@@ -348,61 +416,82 @@ fun IncidentReportScreen(
 
                 // Serial Number Field
                 item {
-                    Text(if (isAm) "መለያ ቁጥር (Serial Number)" else "Serial Number", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        // [AM-REVIEW]
+                        text = if (isAm) "ተከታታይ ቁጥር" else "Serial Number",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary
+                    )
                     Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
                         value = serialNumber,
                         onValueChange = { serialNumber = it.uppercase() },
-                        placeholder = { Text("e.g. AB 1234567") },
+                        placeholder = { Text("e.g. AB 1234567", color = colors.textSecondary) },
                         singleLine = true,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = fieldColors,
                         modifier = Modifier.fillMaxWidth().testTag("report_serial_input")
                     )
                 }
 
                 // Location / Sub-city
                 item {
-                    Text(if (isAm) "ቦታ / ክፍለ ከተማ (Sub-City)" else "Location / Sub-City", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        // [AM-REVIEW]
+                        text = if (isAm) "ቦታ / ክፍለ ከተማ" else "Place / Area",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary
+                    )
                     Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
                         value = subCity,
                         onValueChange = { subCity = it },
-
-                        placeholder = { Text("e.g. Merkato, Shema Tera") },
-                        leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null, tint = EthioGreen) },
+                        placeholder = { Text("e.g. Merkato, Adama, Bole", color = colors.textSecondary) },
+                        leadingIcon = { Icon(Icons.Default.LocationOn, contentDescription = null, tint = colors.genuineFg) },
                         trailingIcon = {
                             Surface(
-                                color = BadgeAuthenticBg,
-                                shape = RoundedCornerShape(6.dp),
+                                color = if (gpsLocation != null) colors.genuineBg else colors.suspectBg,
+                                border = BorderStroke(1.dp, if (gpsLocation != null) colors.genuineBorder else colors.suspectBorder),
+                                shape = RoundedCornerShape(8.dp),
                                 modifier = Modifier.padding(end = 8.dp)
                             ) {
                                 Text(
-                                    if (gpsLocation != null) "GPS Tagged" else "No GPS",
-                                    color = if (gpsLocation != null) EthioGreen else EthioRed,
-                                    fontSize = 9.sp,
+                                    text = if (gpsLocation != null) "GPS" else "No GPS",
+                                    color = if (gpsLocation != null) colors.genuineFg else colors.suspectFg,
+                                    fontSize = 10.sp,
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(4.dp)
-                                )                            }
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
                         },
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(16.dp),
+                        colors = fieldColors,
                         modifier = Modifier.fillMaxWidth().testTag("report_subcity_input")
                     )
                     if (isLocating) {
                         Spacer(modifier = Modifier.height(6.dp))
-                        Text(if (isAm) "አካባቢዎን በማግኘት ላይ…" else "Finding your location…", fontSize = 11.sp)
+                        Text(
+                            // [AM-REVIEW]
+                            text = if (isAm) "አካባቢዎን በመፈለግ ላይ…" else "Finding your location…",
+                            fontSize = 12.sp,
+                            color = colors.textSecondary
+                        )
                     }
                     gpsLocation?.let { (lat, lng) ->
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = (if (isAm) "መጋጠሚያ: " else "Coordinates: ") + "%.5f, %.5f".format(lat, lng),
-                            color = EthioGreen,
-                            fontSize = 11.sp,
+                            text = (if (isAm) "መጋጠሚያ: " else "GPS: ") + "%.5f, %.5f".format(lat, lng),
+                            color = colors.genuineFg,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.Bold
                         )
                     }
                     locationProblem?.let { problem ->
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
                         PermissionNotice(
+                            // [AM-REVIEW]
                             title = if (isAm) "አካባቢ ያስፈልጋል" else "Location access needed",
                             message = problem,
                             buttonText = if (locationPermanentlyDenied) {
@@ -424,49 +513,84 @@ fun IncidentReportScreen(
 
                 // Notes / Description
                 item {
-                    Text(if (isAm) "ተጨማሪ ማስታወሻዎች" else "Incident Notes", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        // [AM-REVIEW]
+                        text = if (isAm) "ማስታወሻ" else "Notes",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.textPrimary
+                    )
                     Spacer(modifier = Modifier.height(6.dp))
                     OutlinedTextField(
                         value = notes,
                         onValueChange = { notes = it },
-                        placeholder = { Text(if (isAm) "ማንኛውም ዝርዝር ሁኔታ..." else "Describe suspicious texture, watermarks, or transaction context...") },
-                        modifier = Modifier.fillMaxWidth().height(110.dp).testTag("report_notes_input"),
-                        shape = RoundedCornerShape(12.dp)
+                        placeholder = {
+                            Text(
+                                // [AM-REVIEW]
+                                text = if (isAm) "ምን አስተዋሉ? (ወረቀቱ፣ ቀለሙ...)" else "What looked wrong? (paper feel, colors, thread...)",
+                                color = colors.textSecondary
+                            )
+                        },
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth().height(120.dp).testTag("report_notes_input"),
+                        shape = RoundedCornerShape(16.dp)
                     )
                 }
 
                 // Anonymous Toggle
                 item {
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = SurfaceContainerLowest,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        shape = RoundedCornerShape(18.dp),
+                        color = colors.card,
+                        border = BorderStroke(1.dp, colors.border),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(12.dp),
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
-                                Text(if (isAnonymous) "Anonymous Reporter" else "Public Reporter", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 Text(
-                                    text = if (isAnonymous) "Your identity is hidden from public ledgers." else "Your credentials will be registered.",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.outline
+                                    // [AM-REVIEW]
+                                    text = if (isAnonymous) {
+                                        if (isAm) "ስም አይታይም" else "Send anonymously"
+                                    } else {
+                                        if (isAm) "ስም ይታያል" else "Include my contact"
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 14.sp,
+                                    color = colors.textPrimary
+                                )
+                                Text(
+                                    // [AM-REVIEW]
+                                    text = if (isAnonymous) {
+                                        if (isAm) "ማንነትዎ አይጋራም።" else "Your name is not shared."
+                                    } else {
+                                        if (isAm) "ሪፖርቱ መረጃዎን ይይዛል።" else "Your details may be attached to the PDF."
+                                    },
+                                    fontSize = 12.sp,
+                                    color = colors.textSecondary
                                 )
                             }
+                            Spacer(modifier = Modifier.width(8.dp))
                             Switch(
                                 checked = isAnonymous,
                                 onCheckedChange = { isAnonymous = it },
-                                colors = SwitchDefaults.colors(checkedThumbColor = EthioRed)
+                                colors = SwitchDefaults.colors(
+                                    checkedThumbColor = BrandInk,
+                                    checkedTrackColor = BrandLime,
+                                    uncheckedThumbColor = colors.textSecondary,
+                                    uncheckedTrackColor = colors.cardSubtle
+                                )
                             )
                         }
                     }
                 }
             }
         }
+    }
     }
 }
