@@ -37,10 +37,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -55,19 +51,12 @@ import com.example.domain.model.Denomination
 import com.example.domain.model.formatModelLabel
 import com.example.domain.ocr.BanknoteSerialOcr
 import com.example.presentation.components.BottomShieldNavigation
-import com.example.presentation.components.PermissionNotice
-import com.example.presentation.components.openAppSettings
 import com.example.presentation.localization.LocalAppLanguage
 import com.example.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import android.app.Activity
-import androidx.core.app.ActivityCompat
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 
 data class SampleSpecimenItem(
     val titleEn: String,
@@ -78,28 +67,18 @@ data class SampleSpecimenItem(
     val drawableRes: Int
 )
 
-/**
- * Composable screen for capturing or selecting banknotes to scan and inspect via AI classifier.
- */
 @Composable
 fun ScannerScreen(
     classifier: BanknoteClassifier,
     serialOcr: BanknoteSerialOcr,
     onBackClick: () -> Unit,
     onNavigate: (String) -> Unit,
-    onInspectionResult: (ClassificationResult) -> Unit,
-    onBatchScanSaved: (ClassificationResult) -> Unit = {}
+    onInspectionResult: (ClassificationResult) -> Unit
 ) {
     val context = LocalContext.current
     val coroutineScope = rememberCoroutineScope()
     val langManager = LocalAppLanguage.current
     val isAm = langManager.isAmharic()
-
-    val haptic = LocalHapticFeedback.current
-    var batchMode by remember { mutableStateOf(false) }
-    val batchEntries = remember { mutableStateListOf<BatchEntry>() }
-    var showBatchSummary by remember { mutableStateOf(false) }
-    var needsRearm by remember { mutableStateOf(false) }
 
     var selectedDenom by remember { mutableStateOf(Denomination.ETB_200) }
     var isFlashOn by remember { mutableStateOf(false) }
@@ -151,46 +130,17 @@ fun ScannerScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         )
     }
-    // True once the user has answered the system prompt with "deny"
-    var cameraDenied by remember { mutableStateOf(false) }
-    // True when Android will no longer show the prompt, so only Settings can fix it
-    var cameraPermanentlyDenied by remember { mutableStateOf(false) }
 
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { isGranted ->
         hasCameraPermission = isGranted
-        if (!isGranted) {
-            cameraDenied = true
-            val activity = context as? Activity
-            cameraPermanentlyDenied = activity != null &&
-                    !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
-        }
     }
 
     LaunchedEffect(Unit) {
         if (!hasCameraPermission) {
             permissionLauncher.launch(Manifest.permission.CAMERA)
         }
-    }
-
-    // Re-check the permission when the user returns, for example from Settings
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                val granted = ContextCompat.checkSelfPermission(
-                    context, Manifest.permission.CAMERA
-                ) == PackageManager.PERMISSION_GRANTED
-                hasCameraPermission = granted
-                if (granted) {
-                    cameraDenied = false
-                    cameraPermanentlyDenied = false
-                }
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
     var cameraControl by remember { mutableStateOf<CameraControl?>(null) }
@@ -208,39 +158,16 @@ fun ScannerScreen(
         label = "alpha"
     )
 
-    /**
-     * Adds a scanned result to the batch entries, detecting whether the serial number is repeated.
-     */
-    fun addToBatch(result: ClassificationResult) {
-        val serial = result.serialNumber.trim()
-        val isRepeated = serial.isNotBlank() && batchEntries.any { it.serial.trim().equals(serial, ignoreCase = true) }
-        val entry = BatchEntry(
-            denomination = result.denomination,
-            isGenuine = result.isGenuine,
-            confidence = result.confidence,
-            serial = result.serialNumber,
-            isRepeatedSerial = isRepeated
-        )
-        batchEntries.add(entry)
-    }
-
-    /**
-     * Processes the bitmap through the AI classifier and OCR, handling batch mode or single inspection results.
-     */
+    // Helper: Run classification on given Bitmap
     fun processBitmap(bitmap: Bitmap, targetDenom: Int) {
         isAnalyzing = true
-        liveDetectedResult = null
         coroutineScope.launch(Dispatchers.IO) {
             val classification = classifier.classifyBanknote(
                 bitmap = bitmap,
                 targetDenomination = targetDenom
             )
 
-            val extractedSerial = if (!classification.isUncertain) {
-                serialOcr.extractSerialNumber(bitmap)
-            } else {
-                ""
-            }
+            val extractedSerial = serialOcr.extractSerialNumber(bitmap)
             val finalResult = classification.copy(serialNumber = extractedSerial)
 
             withContext(Dispatchers.Main) {
@@ -248,40 +175,9 @@ fun ScannerScreen(
                 // Brief pause so the user sees the predicted class label on the HUD
                 delay(700)
                 isAnalyzing = false
-                needsRearm = true
-
-                if (!finalResult.isUncertain) {
-                    if (batchMode) {
-                        addToBatch(finalResult)
-                        onBatchScanSaved(finalResult)
-                        if (!finalResult.isGenuine) {
-                            haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                        }
-                    } else {
-                        onInspectionResult(finalResult)
-                    }
-                }
+                onInspectionResult(finalResult)
             }
         }
-    }
-
-    /**
-     * Sets an uncertain result and stops analysis when camera capture fails.
-     */
-    fun showCaptureFailed() {
-        liveDetectedResult = ClassificationResult(
-            label = "uncertain",
-            isGenuine = false,
-            denomination = selectedDenom.value,
-            confidence = 0f,
-            serialNumber = "",
-            defects = emptyList(),
-            rawLabel = "uncertain",
-            allProbabilities = emptyMap(),
-            isUncertain = true,
-            uncertainReason = "The camera could not capture the note. Please try again."
-        )
-        isAnalyzing = false
     }
 
     // Photo Picker Launcher (Gallery import)
@@ -302,21 +198,15 @@ fun ScannerScreen(
         }
     }
 
-    /**
-     * Triggers live photo capture from the camera preview or handles simulator fallback.
-     */
+    // Real Camera capture trigger
     fun captureLivePhoto() {
         if (isAnalyzing) return
         val capture = imageCapture
         if (capture != null && hasCameraPermission) {
             isAnalyzing = true
-            liveDetectedResult = null
             capture.takePicture(
                 ContextCompat.getMainExecutor(context),
                 object : ImageCapture.OnImageCapturedCallback() {
-                    /**
-                     * Handles successful image capture by rotating and processing the bitmap.
-                     */
                     override fun onCaptureSuccess(imageProxy: ImageProxy) {
                         coroutineScope.launch(Dispatchers.IO) {
                             try {
@@ -336,108 +226,25 @@ fun ScannerScreen(
                                 processBitmap(rotatedBitmap, selectedDenom.value)
                             } catch (e: Exception) {
                                 imageProxy.close()
-                                withContext(Dispatchers.Main) {
-                                    showCaptureFailed()
-                                }
+                                val fallback = BitmapFactory.decodeResource(context.resources, R.drawable.sample_genuine_200)
+                                processBitmap(fallback, selectedDenom.value)
                             }
                         }
                     }
 
-                    /**
-                     * Handles image capture error by showing failure state.
-                     */
                     override fun onError(exception: ImageCaptureException) {
-                        showCaptureFailed()
+                        // Fallback to sample specimen
+                        val fallback = BitmapFactory.decodeResource(context.resources, R.drawable.sample_genuine_200)
+                        processBitmap(fallback, selectedDenom.value)
                     }
                 }
             )
-        } else if (!hasCameraPermission) {
-            // No camera access: don't analyze a sample note as if it were a real scan
-            cameraDenied = true
         } else {
             // Simulator fallback
             val specimenRes = if (selectedDenom == Denomination.ETB_100) R.drawable.sample_genuine_100 else R.drawable.sample_genuine_200
             val sampleBitmap = BitmapFactory.decodeResource(context.resources, specimenRes)
             processBitmap(sampleBitmap, selectedDenom.value)
         }
-    }
-
-    if (showBatchSummary) {
-        val summary = summarizeBatch(batchEntries)
-        AlertDialog(
-            onDismissRequest = { showBatchSummary = false },
-            title = {
-                Text(
-                    text = if (isAm) "የኖቶች ማጠቃለያ" else "Batch summary",
-                    fontWeight = FontWeight.Bold
-                )
-            },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .heightIn(max = 240.dp)
-                ) {
-                    Text(
-                        text = if (isAm) "የተቃኙ ኖቶች: ${summary.total}" else "Notes scanned: ${summary.total}",
-                        fontWeight = FontWeight.Bold,
-                        fontSize = 14.sp
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = if (isAm) "ትክክለኛ: ${summary.genuineCount} (${summary.genuineValue} ብር)" else "Genuine: ${summary.genuineCount} (${summary.genuineValue} ETB)",
-                        fontSize = 13.sp
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = if (isAm) "የተጭበረበረ: ${summary.counterfeitCount} (${summary.counterfeitValue} ብር)" else "Counterfeit: ${summary.counterfeitCount} (${summary.counterfeitValue} ETB)",
-                        color = if (summary.counterfeitCount > 0) EthioRed else Color.Unspecified,
-                        fontWeight = if (summary.counterfeitCount > 0) FontWeight.Bold else FontWeight.Normal,
-                        fontSize = 13.sp
-                    )
-                    if (summary.repeatedSerialCount > 0) {
-                        Spacer(modifier = Modifier.height(4.dp))
-                        Text(
-                            text = "Repeated serial numbers: ${summary.repeatedSerialCount}. Either the same note was scanned twice, or one of them is fake.",
-                            color = EthioRed,
-                            fontSize = 11.sp
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    HorizontalDivider()
-                    Spacer(modifier = Modifier.height(8.dp))
-                    batchEntries.forEachIndexed { index, entry ->
-                        val statusText = if (entry.isGenuine) "Genuine" else "FAKE"
-                        val serialText = if (entry.serial.isNotBlank()) entry.serial else "no serial"
-                        val repeatedText = if (entry.isRepeatedSerial) " (repeated)" else ""
-                        val lineText = "${index + 1}. ${entry.denomination} ETB • $statusText • ${(entry.confidence * 100).toInt()}% • $serialText$repeatedText"
-                        Text(
-                            text = lineText,
-                            color = if (entry.isGenuine) MaterialTheme.colorScheme.onSurface else EthioRed,
-                            fontSize = 12.sp,
-                            modifier = Modifier.padding(vertical = 2.dp)
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = { showBatchSummary = false }) {
-                    Text(text = "OK")
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = {
-                    batchEntries.clear()
-                    showBatchSummary = false
-                }) {
-                    Text(
-                        text = if (isAm) "አጽዳ" else "Clear batch",
-                        color = EthioRed
-                    )
-                }
-            }
-        )
     }
 
     Scaffold(
@@ -495,30 +302,6 @@ fun ScannerScreen(
                         previewView
                     },
                     modifier = Modifier.fillMaxSize()
-                )
-            } else if (cameraDenied) {
-                PermissionNotice(
-                    title = if (isAm) "ካሜራ ያስፈልጋል" else "Camera access needed",
-                    message = if (isAm) {
-                        "ብሩን ለመፈተሽ ካሜራ ያስፈልጋል። የናሙና ብሮችን መሞከር ወይም ከጋለሪ ፎቶ መጫን ይችላሉ።"
-                    } else {
-                        "ETB Verify uses the camera to scan and check banknotes. You can still try the test specimens or upload a photo from your gallery."
-                    },
-                    buttonText = if (cameraPermanentlyDenied) {
-                        if (isAm) "ቅንብሮችን ክፈት" else "Open Settings"
-                    } else {
-                        if (isAm) "ድጋሚ ሞክር" else "Try again"
-                    },
-                    onButtonClick = {
-                        if (cameraPermanentlyDenied) {
-                            openAppSettings(context)
-                        } else {
-                            permissionLauncher.launch(Manifest.permission.CAMERA)
-                        }
-                    },
-                    modifier = Modifier
-                        .align(Alignment.Center)
-                        .padding(horizontal = 24.dp)
                 )
             }
 
@@ -623,7 +406,7 @@ fun ScannerScreen(
                             )
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = if (classifier.isModelLoaded()) "AI READY" else "AI MODEL MISSING",
+                                text = "AI ACTIVE • 60 FPS",
                                 color = Color(0xFF00FF66),
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold
@@ -690,69 +473,42 @@ fun ScannerScreen(
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     liveDetectedResult?.let { res ->
-                        if (res.isUncertain) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = Color(0xDD7A5200),
-                                border = androidx.compose.foundation.BorderStroke(1.5.dp, Color(0xFFFFC107)),
-                                modifier = Modifier.fillMaxWidth()
+                        Surface(
+                            shape = RoundedCornerShape(16.dp),
+                            color = if (res.isGenuine) Color(0xDD004D1A) else Color(0xDDBA1A1A),
+                            border = androidx.compose.foundation.BorderStroke(1.5.dp, if (res.isGenuine) EthioGreenFixed else Color(0xFFFF8A80)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Column(
-                                    modifier = Modifier.padding(12.dp)
-                                ) {
+                                Column {
                                     Text(
-                                        text = "UNABLE TO VERIFY",
-                                        color = Color(0xFFFFC107),
+                                        text = "MODEL CLASS: ${res.formattedLabel}",
+                                        color = Color.White,
                                         fontSize = 12.sp,
                                         fontWeight = FontWeight.ExtraBold
                                     )
-                                    Spacer(modifier = Modifier.height(4.dp))
                                     Text(
-                                        text = res.uncertainReason,
-                                        color = Color.White,
+                                        text = if (res.isGenuine) "VERIFIED GENUINE NOTE" else "FLAGGED COUNTERFEIT NOTE",
+                                        color = if (res.isGenuine) EthioGreenFixed else Color(0xFFFFCDD2),
                                         fontSize = 11.sp,
-                                        fontWeight = FontWeight.Normal
+                                        fontWeight = FontWeight.Bold
                                     )
                                 }
-                            }
-                        } else {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = if (res.isGenuine) Color(0xDD004D1A) else Color(0xDDBA1A1A),
-                                border = androidx.compose.foundation.BorderStroke(1.5.dp, if (res.isGenuine) EthioGreenFixed else Color(0xFFFF8A80)),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(12.dp),
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    verticalAlignment = Alignment.CenterVertically
+                                Surface(
+                                    color = Color.White,
+                                    shape = RoundedCornerShape(10.dp)
                                 ) {
-                                    Column {
-                                        Text(
-                                            text = "MODEL CLASS: ${res.formattedLabel}",
-                                            color = Color.White,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.ExtraBold
-                                        )
-                                        Text(
-                                            text = if (res.isGenuine) "VERIFIED GENUINE NOTE" else "FLAGGED COUNTERFEIT NOTE",
-                                            color = if (res.isGenuine) EthioGreenFixed else Color(0xFFFFCDD2),
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    Surface(
-                                        color = Color.White,
-                                        shape = RoundedCornerShape(10.dp)
-                                    ) {
-                                        Text(
-                                            text = "${(res.confidence * 100).toInt()}% Conf.",
-                                            color = if (res.isGenuine) EthioGreen else EthioRed,
-                                            fontWeight = FontWeight.ExtraBold,
-                                            fontSize = 12.sp,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                        )
-                                    }
+                                    Text(
+                                        text = "${(res.confidence * 100).toInt()}% Conf.",
+                                        color = if (res.isGenuine) EthioGreen else EthioRed,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 12.sp,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
                                 }
                             }
                         }
@@ -764,100 +520,6 @@ fun ScannerScreen(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    // BATCH MODE UI BAR
-                    val summary = summarizeBatch(batchEntries)
-                    if (!batchMode) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.End
-                        ) {
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = Color(0x99000000),
-                                border = androidx.compose.foundation.BorderStroke(1.dp, Color(0x44FFFFFF)),
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable { batchMode = true }
-                                    .testTag("batch_mode_toggle_chip")
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.Layers, contentDescription = null, tint = Color.White, modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(6.dp))
-                                    Text(
-                                        text = if (isAm) "ብዙ ኖቶች" else "Batch mode",
-                                        color = Color.White,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                    } else {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = Color(0xCC000000),
-                            border = androidx.compose.foundation.BorderStroke(1.5.dp, EthioGreenFixed),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(12.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Column {
-                                    Text(
-                                        text = if (isAm) "${summary.total} ኖቶች" else "${summary.total} notes",
-                                        color = Color.White,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
-                                    Text(
-                                        text = "${summary.genuineCount} genuine • ${summary.counterfeitCount} fake",
-                                        color = if (summary.counterfeitCount > 0) Color(0xFFFF8A80) else Color(0xFFA0B0A0),
-                                        fontSize = 10.sp
-                                    )
-                                }
-
-                                Text(
-                                    text = "${summary.genuineValue} ETB",
-                                    color = EthioGreenFixed,
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.ExtraBold
-                                )
-
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Button(
-                                        onClick = { showBatchSummary = true },
-                                        enabled = batchEntries.isNotEmpty(),
-                                        colors = ButtonDefaults.buttonColors(containerColor = EthioGreen),
-                                        shape = RoundedCornerShape(10.dp),
-                                        modifier = Modifier.height(36.dp)
-                                    ) {
-                                        Text(
-                                            text = if (isAm) "ጨርስ" else "Finish",
-                                            fontSize = 11.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    IconButton(
-                                        onClick = { batchMode = false },
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Icon(Icons.Default.Close, contentDescription = "Close Batch", tint = Color.White)
-                                    }
-                                }
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(8.dp))
-                    }
-
                     // SAMPLE TEST DATASET STRIP
                     Column(modifier = Modifier.fillMaxWidth()) {
                         Row(

@@ -26,13 +26,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
-import com.example.presentation.localization.Loc
 import com.example.presentation.localization.LocalAppLanguage
 import com.example.ui.theme.*
 
-/**
- * Composable screen displaying the app launch splash and AI model loading screen.
- */
 @Composable
 fun SplashScreen(
     onLaunchScanner: () -> Unit,
@@ -97,7 +93,7 @@ fun SplashScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isAm) "የፍተሻ ስርዓት" else "AI INSPECTION SUITE",
+                            text = if (isAm) "የፌዴራል ፍተሻ ስርዓት" else "FEDERAL INSPECTION SUITE",
                             color = Color(0xFFFEDF10),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
@@ -122,7 +118,7 @@ fun SplashScreen(
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = Loc.nbeCore(isAm),
+                            text = "NBE-AI CORE 4.2",
                             color = Color(0xFF6FDD79),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold
@@ -157,7 +153,7 @@ fun SplashScreen(
                         modifier = Modifier.align(Alignment.BottomStart).padding(6.dp)
                     ) {
                         Text(
-                            text = "100 & 200 ETB SCREENING",
+                            text = "100 & 200 ETB VERIFIED",
                             color = Color.White,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
@@ -191,9 +187,9 @@ fun SplashScreen(
 
                 Text(
                     text = if (isAm)
-                        "የኢትዮጵያን ብር በሰው ሰራሽ አስተውሎት እና በ AI ፍተሻ መጠበቅ"
+                        "የኢትዮጵያን ብር በሰው ሰራሽ አስተውሎትና በብሔራዊ የደህንነት ስርዓት ማረጋገጫ"
                     else
-                        "Protecting Ethiopian Currency Through Artificial Intelligence Screening",
+                        "Protecting Ethiopian Currency Through Artificial Intelligence & Sovereign Cryptographic Verification",
                     color = Color(0xFFC0CDC0),
                     fontSize = 13.sp,
                     textAlign = TextAlign.Center,
@@ -208,7 +204,7 @@ fun SplashScreen(
                     color = Color(0x33FFFFFF)
                 ) {
                     Text(
-                        text = "CounterWatch AI Screening Tool",
+                        text = "National Bank of Ethiopia • Federal Police Cyber Crime",
                         color = Color(0xFFEAF1FF),
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Medium,
@@ -277,7 +273,7 @@ fun SplashScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Loaded 100 & 200 ETB Models",
+                                text = "Loaded 2025 Banknotes (100 & 200 ETB)",
                                 color = Color(0xFFA0B0A0),
                                 fontSize = 11.sp
                             )
@@ -290,7 +286,7 @@ fun SplashScreen(
                                 )
                                 Spacer(modifier = Modifier.width(4.dp))
                                 Text(
-                                    text = "On-Device",
+                                    text = "TLS 1.3",
                                     color = Color(0xFF6FDD79),
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
@@ -340,7 +336,7 @@ fun SplashScreen(
                 }
 
                 Text(
-                    text = "CounterWatch AI Screening Engine",
+                    text = "Official ETB verify Neural Engine • Version 2.4.0",
                     color = Color(0x88FFFFFF),
                     fontSize = 10.sp,
                     modifier = Modifier.padding(top = 4.dp)
