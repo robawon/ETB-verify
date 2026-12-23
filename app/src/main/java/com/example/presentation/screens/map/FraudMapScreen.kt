@@ -1,14 +1,14 @@
 package com.example.presentation.screens.map
 
 import android.content.Intent
+import androidx.compose.animation.core.*
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -18,27 +18,21 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.firebase.AlertSeverity
-import com.example.data.firebase.CityAlert
-import com.example.data.firebase.FirebaseBackendRepository
-import com.example.data.local.IncidentReportEntity
-import com.example.data.repository.IntelligenceRepository
 import com.example.domain.model.HotspotZone
 import com.example.domain.model.RiskLevel
 import com.example.presentation.components.BottomShieldNavigation
-import com.example.presentation.components.DemoBadge
+import com.example.presentation.components.GlowingAppBackground
+import com.example.presentation.components.LimeWaveHeroCard
 import com.example.presentation.components.LocationPermissionStatus
-import com.example.presentation.components.MapLayerStyle
-import com.example.presentation.components.MapPinData
-import com.example.presentation.components.MapPinSeverity
 import com.example.presentation.components.PermissionNotice
-import com.example.presentation.components.TomTomMapView
 import com.example.presentation.components.TopShieldBar
 import com.example.presentation.components.getCurrentLatLng
 import com.example.presentation.components.hasLocationPermission
@@ -46,54 +40,52 @@ import com.example.presentation.components.openAppSettings
 import com.example.presentation.components.rememberLocationPermissionRequester
 import com.example.presentation.localization.LocalAppLanguage
 import com.example.ui.theme.*
-import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FraudMapScreen(
-    intelRepo: IntelligenceRepository,
-    localIncidents: List<IncidentReportEntity> = emptyList(),
+    liveHotspots: List<HotspotZone>,
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
     onNavigateToHome: () -> Unit,
     onNavigateToScan: () -> Unit,
     onNavigateToAlerts: () -> Unit,
     onNavigateToIntel: () -> Unit,
     onReportIncidentClick: () -> Unit
 ) {
-    val context = LocalContext.current
-    val scope = rememberCoroutineScope()
     val langManager = LocalAppLanguage.current
     val isAm = langManager.isAmharic()
+    val colors = ETBTheme.colors
+    val hotspots = liveHotspots
 
-    val demoHotspots = remember { intelRepo.getHotspots() }
-
-    // Live public city alerts from Firestore (gracefully empty when offline or unconfigured)
-    val cityAlerts by remember(context) {
-        runCatching { FirebaseBackendRepository(context).observeCityAlerts() }
-            .getOrNull()
-            ?.catch { emit(emptyList()) }
-            ?: kotlinx.coroutines.flow.flowOf(emptyList())
-    }.collectAsState(initial = emptyList())
-
-    var selectedFilter by remember { mutableStateOf("All Alerts") }
+    var selectedFilter by remember { mutableStateOf("All Notes") }
+    var selectedHotspot by remember { mutableStateOf<HotspotZone?>(null) }
     var searchQuery by remember { mutableStateOf("") }
-    var selectedPinId by remember { mutableStateOf<String?>(demoHotspots.firstOrNull()?.id) }
-    var evidenceHotspot by remember { mutableStateOf<HotspotZone?>(null) }
-    var evidenceIncident by remember { mutableStateOf<IncidentReportEntity?>(null) }
-    var layerStyle by remember { mutableStateOf(MapLayerStyle.STANDARD) }
 
-    // Camera target state
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     var myLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
-    var cameraCenter by remember { mutableStateOf(9.0245 to 38.7520) }
-    var cameraRequestId by remember { mutableIntStateOf(0) }
     var locationProblem by remember { mutableStateOf<String?>(null) }
     var locationPermanentlyDenied by remember { mutableStateOf(false) }
     var isLocating by remember { mutableStateOf(false) }
 
-    fun focusCamera(lat: Double, lng: Double) {
-        cameraCenter = lat to lng
-        cameraRequestId++
+    val filteredHotspots = remember(hotspots, selectedFilter, searchQuery) {
+        hotspots.filter { h ->
+            val q = searchQuery.trim().lowercase()
+            val matchesQuery = q.isEmpty() ||
+                h.nameEn.lowercase().contains(q) ||
+                h.nameAm.lowercase().contains(q) ||
+                h.subCity.lowercase().contains(q) ||
+                h.batchDescription.lowercase().contains(q)
+            val matchesFilter = when (selectedFilter) {
+                "200 ETB" -> h.batchDescription.contains("200")
+                "High Risk" -> h.risk == RiskLevel.HIGH
+                else -> true
+            }
+            matchesQuery && matchesFilter
+        }
     }
 
     fun locateMe() {
@@ -105,21 +97,20 @@ fun FraudMapScreen(
                 myLocation = result
                 locationProblem = null
                 locationPermanentlyDenied = false
-                focusCamera(result.first, result.second)
             } else {
                 locationProblem = if (isAm) {
-                    "አካባቢዎን ማግኘት አልተቻለም። አካባቢ (GPS) መብራቱን ያረጋግጡ።"
+                    "አካባቢዎን ማግኘት አልተቻለም። GPS መብራቱን ያረጋግጡ።"
                 } else {
-                    "Couldn't get your location. Make sure location (GPS) is turned on."
+                    "Couldn't get your location. Make sure GPS is turned on."
                 }
             }
         }
     }
 
     val deniedMessage = if (isAm) {
-        "አካባቢ ፈቃድ አልተሰጠም። ኢቲቢ ቬሪፋይ የተጠረጠረ ብር የተገኘበትን ቦታ ለማሳየት አካባቢዎን ይጠቀማል።"
+        "አካባቢ ፈቃድ አልተሰጠም። የተጠረጠረ ብር የተገኘበትን ቦታ ለማሳየት አካባቢዎን ይጠቀማል።"
     } else {
-        "Location access was denied. ETB verify uses your location to center the fraud map around you."
+        "Location access was denied. ETB Verify uses it to show alerts near you."
     }
 
     val requestLocation = rememberLocationPermissionRequester { status ->
@@ -136,406 +127,361 @@ fun FraudMapScreen(
         }
     }
 
-    // Automatically plot user GPS if permission was already granted
-    LaunchedEffect(Unit) {
-        if (hasLocationPermission(context)) {
-            withTimeoutOrNull(6_000) { getCurrentLatLng(context) }?.let { loc ->
-                myLocation = loc
-            }
-        }
-    }
+    val infiniteTransition = rememberInfiniteTransition(label = "radar_sweep")
+    val sweepAngle by infiniteTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(4000, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "sweep"
+    )
 
-    val nowMs = remember { System.currentTimeMillis() }
-    val dayAgoMs = nowMs - 86_400_000L
-
-    val filteredHotspots = remember(demoHotspots, selectedFilter, searchQuery) {
-        demoHotspots.filter { h ->
-            val matchesQuery = searchQuery.isBlank() ||
-                h.nameEn.contains(searchQuery, ignoreCase = true) ||
-                h.nameAm.contains(searchQuery, ignoreCase = true) ||
-                h.subCity.contains(searchQuery, ignoreCase = true) ||
-                h.batchDescription.contains(searchQuery, ignoreCase = true)
-            val matchesFilter = when (selectedFilter) {
-                "200 ETB Only" -> h.batchDescription.contains("200", ignoreCase = true)
-                "Last 24 Hours" -> h.timeAgo.contains("min", ignoreCase = true) ||
-                    h.timeAgo.contains("hour", ignoreCase = true) ||
-                    h.timeAgo.contains("24h", ignoreCase = true)
-                "My Reports" -> false
-                else -> true
-            }
-            matchesQuery && matchesFilter
-        }
-    }
-
-    val filteredIncidents = remember(localIncidents, selectedFilter, searchQuery) {
-        localIncidents.filter { inc ->
-            val matchesQuery = searchQuery.isBlank() ||
-                inc.subCity.contains(searchQuery, ignoreCase = true) ||
-                inc.serialNumber.contains(searchQuery, ignoreCase = true) ||
-                inc.notes.contains(searchQuery, ignoreCase = true)
-            val matchesFilter = when (selectedFilter) {
-                "200 ETB Only" -> inc.denomination == 200
-                "Last 24 Hours" -> inc.timestamp >= dayAgoMs
-                "My Reports" -> true
-                else -> true
-            }
-            matchesQuery && matchesFilter
-        }
-    }
-
-    // Build real pins list from filtered incidents + community hotspots
-    val mapPins = remember(filteredHotspots, filteredIncidents, isAm) {
-        val incidentPins = filteredIncidents.map { inc ->
-            val pinId = "inc_${inc.id}"
-            MapPinData(
-                id = pinId,
-                label = "${inc.denomination} ETB • ${inc.subCity.ifBlank { "My Report" }}",
-                shortBadge = "${inc.denomination}B",
-                lat = inc.latitude,
-                lng = inc.longitude,
-                severity = MapPinSeverity.USER_REPORT,
-                radiusMeters = 280.0
-            )
-        }
-        val hotspotPins = filteredHotspots.map { h ->
-            val sev = when (h.risk) {
-                RiskLevel.HIGH -> MapPinSeverity.HIGH
-                RiskLevel.MEDIUM -> MapPinSeverity.MEDIUM
-                RiskLevel.LOW -> MapPinSeverity.LOW
-            }
-            val badge = if (h.reportsCount > 0) "${h.reportsCount}x" else "OK"
-            MapPinData(
-                id = h.id,
-                label = if (isAm) h.nameAm else h.nameEn,
-                shortBadge = badge,
-                lat = h.lat,
-                lng = h.lng,
-                severity = sev,
-                radiusMeters = when (h.risk) {
-                    RiskLevel.HIGH -> 500.0
-                    RiskLevel.MEDIUM -> 380.0
-                    RiskLevel.LOW -> 280.0
-                }
-            )
-        }
-        incidentPins + hotspotPins
-    }
-
-    fun shareAlertMessage(title: String, detail: String) {
-        val shareIntent = Intent(Intent.ACTION_SEND).apply {
-            type = "text/plain"
-            putExtra(
-                Intent.EXTRA_SUBJECT,
-                if (isAm) "የ ETB verify የማጭበርበር ማስጠንቀቂያ" else "ETB verify Counterfeit Alert"
-            )
-            putExtra(
-                Intent.EXTRA_TEXT,
-                if (isAm) {
-                    "ማስጠንቀቂያ — $title\n$detail\nበ ETB verify ይመርምሩ።"
-                } else {
-                    "Alert — $title\n$detail\nVerify suspicious notes with ETB verify."
-                }
-            )
-        }
-        context.startActivity(
-            Intent.createChooser(
-                shareIntent,
-                if (isAm) "ማስጠንቀቂያ አጋራ" else "Share Alert"
-            )
-        )
-    }
-
-    Scaffold(
-        topBar = {
-            TopShieldBar(
-                title = if (isAm) "የማጭበርበር ካርታ" else "Fraud Map",
-                subtitle = if (isAm) "የአካባቢ ማስጠንቀቂያዎች እና GPS" else "Interactive Alerts & GPS Map"
-            )
-        },
-        bottomBar = {
-            BottomShieldNavigation(
-                currentRoute = "fraud_map",
-                onNavigate = { route ->
-                    when (route) {
-                        "home" -> onNavigateToHome()
-                        "scanner" -> onNavigateToScan()
-                        "alerts" -> onNavigateToAlerts()
-                        "intelligence" -> onNavigateToIntel()
+    GlowingAppBackground {
+        Scaffold(
+            topBar = {
+                TopShieldBar(
+                    title = if (isAm) "የአደጋ ካርታ" else "Fraud Map",
+                    // [AM-REVIEW]
+                    subtitle = if (isAm) "የአካባቢ ማስጠንቀቂያ ቦታዎች" else "Nearby counterfeit warnings"
+                )
+            },
+            bottomBar = {
+                BottomShieldNavigation(
+                    currentRoute = "fraud_map",
+                    onNavigate = { route ->
+                        when (route) {
+                            "home" -> onNavigateToHome()
+                            "scanner" -> onNavigateToScan()
+                            "alerts" -> onNavigateToAlerts()
+                            "intelligence" -> onNavigateToIntel()
+                        }
                     }
-                }
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.surface
-    ) { paddingValues ->
+                )
+            },
+            containerColor = Color.Transparent
+        ) { paddingValues ->
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(paddingValues)
-                .testTag("fraud_map_content")
+                .testTag("fraud_map_content"),
+            contentPadding = PaddingValues(bottom = 28.dp)
         ) {
-            // Search Bar & Filter Chips
+            // Search Bar & Filters
             item {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    LimeWaveHeroCard(
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Text(
-                            text = if (isAm) "የአደጋ ካርታ" else "Community Alert Map",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        )
-                        if (cityAlerts.isNotEmpty() || localIncidents.isNotEmpty()) {
-                            Surface(
-                                shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFFE8F5E9)
-                            ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (isAm) "ቀጥታ + ናሙና" else "Live + Demo",
-                                    color = EthioGreen,
-                                    fontSize = 10.sp,
+                                    // [AM-REVIEW]
+                                    text = if (isAm) "የአካባቢ ካርታን ይመልከቱ" else "Explore nearby alerts",
                                     fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    fontSize = 16.sp,
+                                    color = BrandInk
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    // [AM-REVIEW]
+                                    text = if (isAm) "የተጠረጠረ ብር የታየባቸውን ቦታዎች ይፈልጉ" else "Find reported fake note areas near you",
+                                    fontSize = 12.sp,
+                                    color = BrandInk.copy(alpha = 0.72f)
                                 )
                             }
-                        } else {
-                            DemoBadge()
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Default.Map,
+                                contentDescription = null,
+                                tint = BrandInk,
+                                modifier = Modifier.size(32.dp)
+                            )
                         }
                     }
-
+                    Spacer(modifier = Modifier.height(10.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (errorMessage != null) colors.suspectBg else colors.genuineBg,
+                            border = BorderStroke(1.dp, if (errorMessage != null) colors.suspectBorder else colors.genuineBorder)
+                        ) {
+                            Text(
+                                text = when {
+                                    errorMessage != null -> if (isAm) "የግንኙነት ችግር" else "Sync Error"
+                                    isLoading -> if (isAm) "በማመሳሰል ላይ…" else "Syncing…"
+                                    else -> if (isAm) "ቀጥታ ማመሳሰል" else "Live Sync"
+                                },
+                                color = if (errorMessage != null) colors.suspectFg else colors.genuineFg,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                     Spacer(modifier = Modifier.height(8.dp))
-
                     OutlinedTextField(
                         value = searchQuery,
                         onValueChange = { searchQuery = it },
                         placeholder = {
                             Text(
-                                if (isAm) "ቦታ ወይም ተከታታይ ቁጥር ይፈልጉ..."
-                                else "Search area, sub-city, or serial..."
+                                // [AM-REVIEW]
+                                text = if (isAm) "ቦታ ይፈልጉ (መርካቶ፣ ቦሌ...)" else "Search area (Merkato, Bole...)",
+                                color = colors.textSecondary
                             )
                         },
-                        singleLine = true,
-                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = EthioGreen) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = colors.textSecondary) },
                         trailingIcon = {
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(onClick = { searchQuery = "" }) {
-                                    Icon(
-                                        Icons.Default.Close,
-                                        contentDescription = if (isAm) "አጽዳ" else "Clear search"
-                                    )
+                                    Icon(Icons.Default.Close, contentDescription = "Clear", tint = colors.textSecondary)
                                 }
                             }
                         },
-                        shape = RoundedCornerShape(14.dp),
+                        singleLine = true,
+                        shape = RoundedCornerShape(16.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedContainerColor = SurfaceContainerLowest,
-                            unfocusedContainerColor = SurfaceContainerLowest,
-                            focusedBorderColor = EthioGreen
+                            focusedContainerColor = colors.card,
+                            unfocusedContainerColor = colors.card,
+                            focusedBorderColor = colors.textPrimary,
+                            unfocusedBorderColor = colors.border,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary
                         ),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .testTag("map_search_field")
+                        modifier = Modifier.fillMaxWidth().testTag("map_search_field")
                     )
 
                     Spacer(modifier = Modifier.height(10.dp))
 
-                    Row(
-                        modifier = Modifier.horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        listOf("All Alerts", "200 ETB Only", "Last 24 Hours", "My Reports").forEach { filter ->
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("All Notes", "200 ETB", "High Risk").forEach { filter ->
                             val isSel = selectedFilter == filter
-                            val label = when {
-                                !isAm -> filter
-                                filter == "All Alerts" -> "ሁሉም"
-                                filter == "200 ETB Only" -> "200 ብር ብቻ"
-                                filter == "Last 24 Hours" -> "ያለፉት 24 ሰዓት"
-                                else -> "የእኔ ሪፖርቶች"
-                            }
-                            FilterChip(
-                                selected = isSel,
-                                onClick = { selectedFilter = filter },
-                                label = {
-                                    Text(
-                                        text = label,
-                                        fontSize = 11.sp,
-                                        fontWeight = FontWeight.SemiBold
-                                    )
-                                },
-                                colors = FilterChipDefaults.filterChipColors(
-                                    selectedContainerColor = EthioGreen,
-                                    selectedLabelColor = Color.White
-                                ),
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = if (isSel) BrandLime else colors.card,
+                                border = BorderStroke(1.dp, if (isSel) BrandLime else colors.border),
                                 modifier = Modifier
                                     .minimumInteractiveComponentSize()
-                                    .testTag("map_filter_${filter.lowercase().replace(' ', '_')}")
-                            )
+                                    .height(40.dp)
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .clickable { selectedFilter = filter }
+                            ) {
+                                Box(
+                                    modifier = Modifier.padding(horizontal = 14.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = filter,
+                                        color = if (isSel) BrandInk else colors.textPrimary,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
 
-            // Live Interactive Map (TomTom SDK with coordinate projection fallback when key unset)
+            // Interactive Vector GIS Radar Map
             item {
+                val mapBg = if (colors.isDark) Color(0xFF141812) else Color(0xFFE8EEF5)
+                val gridColor = if (colors.isDark) Color(0xFF232A1F) else Color(0xFFD4DFEB)
+                val roadColor = if (colors.isDark) Color(0xFF3E4420) else Color(0xFFF9D67A)
+                val radarColor = if (colors.isDark) BrandLime else GenuineGreen
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(340.dp)
-                        .testTag("interactive_fraud_map")
+                        .padding(horizontal = 16.dp)
+                        .height(300.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(mapBg)
+                        .testTag("gis_radar_canvas")
                 ) {
-                    TomTomMapView(
-                        centerLat = cameraCenter.first,
-                        centerLng = cameraCenter.second,
-                        pins = mapPins,
-                        selectedPinId = selectedPinId,
-                        userLocation = myLocation,
-                        layerStyle = layerStyle,
-                        cameraRequestId = cameraRequestId,
-                        isAmharic = isAm,
-                        onPinClick = { pinId ->
-                            selectedPinId = pinId
-                            mapPins.firstOrNull { it.id == pinId }?.let { pin ->
-                                focusCamera(pin.lat, pin.lng)
-                            }
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    Canvas(modifier = Modifier.fillMaxSize()) {
+                        val cx = size.width / 2
+                        val cy = size.height / 2
 
-                    // Floating Controls on Right Side (Layer Toggle, My Location, Severity Legend)
+                        for (i in 0..10) {
+                            val y = i * (size.height / 10)
+                            drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1.5.dp.toPx())
+                        }
+                        for (i in 0..10) {
+                            val x = i * (size.width / 10)
+                            drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx())
+                        }
+
+                        drawLine(roadColor, Offset(0f, cy * 0.8f), Offset(size.width, cy * 1.2f), 4.dp.toPx())
+                        drawLine(roadColor, Offset(cx * 0.7f, 0f), Offset(cx * 1.1f, size.height), 3.5.dp.toPx())
+
+                        drawCircle(radarColor.copy(alpha = 0.22f), radius = 110.dp.toPx(), center = Offset(cx, cy), style = Stroke(1.dp.toPx()))
+                        drawCircle(radarColor.copy(alpha = 0.14f), radius = 60.dp.toPx(), center = Offset(cx, cy), style = Stroke(1.dp.toPx()))
+
+                        val rad = Math.toRadians(sweepAngle.toDouble())
+                        val endX = cx + (110.dp.toPx() * Math.cos(rad)).toFloat()
+                        val endY = cy + (110.dp.toPx() * Math.sin(rad)).toFloat()
+                        drawLine(radarColor.copy(alpha = 0.5f), Offset(cx, cy), Offset(endX, endY), 2.dp.toPx())
+
+                        // Merkato High Risk Halo
+                        drawCircle(SuspectRedBright.copy(alpha = 0.25f), radius = 38.dp.toPx(), center = Offset(cx * 0.65f, cy * 0.75f))
+                        drawCircle(SuspectRedBright, radius = 5.dp.toPx(), center = Offset(cx * 0.65f, cy * 0.75f))
+
+                        // Bole Medium Risk Halo
+                        drawCircle(Color(0xFFF5B749).copy(alpha = 0.28f), radius = 28.dp.toPx(), center = Offset(cx * 1.45f, cy * 1.15f))
+                        drawCircle(Color(0xFFF5B749), radius = 5.dp.toPx(), center = Offset(cx * 1.45f, cy * 1.15f))
+
+                        // Piassa Safe Zone Halo
+                        drawCircle(GenuineGreenBright.copy(alpha = 0.25f), radius = 24.dp.toPx(), center = Offset(cx * 1.1f, cy * 0.45f))
+                        drawCircle(GenuineGreenBright, radius = 5.dp.toPx(), center = Offset(cx * 1.1f, cy * 0.45f))
+                    }
+
+                    // Piassa Pin
+                    Surface(
+                        color = GenuineGreen,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .align(Alignment.TopCenter)
+                            .padding(top = 24.dp, start = 20.dp)
+                            .clickable { selectedHotspot = hotspots.find { it.id == "hz_piassa" } }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Check, contentDescription = null, tint = BrandWhite, modifier = Modifier.size(12.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Piassa • Safe", color = BrandWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // Merkato Pin
+                    Surface(
+                        color = SuspectRedBright,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .align(Alignment.CenterStart)
+                            .padding(start = 16.dp, bottom = 36.dp)
+                            .clickable { selectedHotspot = hotspots.find { it.id == "hz_merkato" } }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.Warning, contentDescription = null, tint = BrandWhite, modifier = Modifier.size(12.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Merkato • High", color = BrandWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // Bole Pin
+                    Surface(
+                        color = BrandLime,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = 16.dp, bottom = 68.dp)
+                            .clickable { selectedHotspot = hotspots.find { it.id == "hz_bole" } }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Default.WarningAmber, contentDescription = null, tint = BrandInk, modifier = Modifier.size(12.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Bole • Medium", color = BrandInk, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+
+                    // Floating Controls on Right Side
                     Column(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(10.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
-                        horizontalAlignment = Alignment.CenterHorizontally
+                            .padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        SmallFloatingActionButton(
-                            onClick = {
-                                layerStyle = when (layerStyle) {
-                                    MapLayerStyle.STANDARD -> MapLayerStyle.DARK
-                                    MapLayerStyle.DARK -> MapLayerStyle.SATELLITE
-                                    MapLayerStyle.SATELLITE -> MapLayerStyle.STANDARD
-                                }
-                            },
-                            containerColor = SurfaceContainerLowest,
-                            contentColor = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("map_layers_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Layers,
-                                contentDescription = if (isAm) "የካርታ ቅርጽ ቀይር" else "Switch map layer (${layerStyle.name.lowercase()})",
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        SmallFloatingActionButton(
+                        FloatingActionButton(
                             onClick = {
                                 if (!isLocating) {
                                     if (hasLocationPermission(context)) locateMe() else requestLocation()
                                 }
                             },
-                            containerColor = if (myLocation != null) Color(0xFFE3F2FD) else SurfaceContainerLowest,
-                            contentColor = if (myLocation != null) Color(0xFF1976D2) else MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("map_my_location_button")
+                            containerColor = BrandLime,
+                            contentColor = BrandInk,
+                            modifier = Modifier.size(48.dp)
                         ) {
-                            if (isLocating) {
-                                CircularProgressIndicator(
-                                    modifier = Modifier.size(18.dp),
-                                    strokeWidth = 2.dp,
-                                    color = Color(0xFF1976D2)
-                                )
-                            } else {
-                                Icon(
-                                    imageVector = Icons.Default.MyLocation,
-                                    contentDescription = if (isAm) "የእኔ አካባቢ" else "My Location",
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
+                            Icon(Icons.Default.MyLocation, contentDescription = "My Location", modifier = Modifier.size(20.dp))
                         }
 
-                        // Compact Severity Legend
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = SurfaceContainerLowest.copy(alpha = 0.95f),
-                            shadowElevation = 2.dp
+                            shape = RoundedCornerShape(16.dp),
+                            color = colors.card,
+                            border = BorderStroke(1.dp, colors.border)
                         ) {
                             Column(
-                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 6.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
+                                verticalArrangement = Arrangement.spacedBy(5.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally
                             ) {
-                                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(EthioRed))
-                                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFD97706)))
-                                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(EthioGreen))
-                                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF1D4ED8)))
+                                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(SuspectRedBright))
+                                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(BrandLime))
+                                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(GenuineGreenBright))
                             }
                         }
                     }
 
-                    // Active Layer Pill at bottom-right
-                    Surface(
-                        shape = RoundedCornerShape(10.dp),
-                        color = SurfaceContainerLowest.copy(alpha = 0.92f),
-                        shadowElevation = 2.dp,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 12.dp, bottom = 36.dp)
-                    ) {
-                        Text(
-                            text = when (layerStyle) {
-                                MapLayerStyle.STANDARD -> if (isAm) "መደበኛ" else "Standard"
-                                MapLayerStyle.DARK -> if (isAm) "ጨለማ" else "Dark"
-                                MapLayerStyle.SATELLITE -> if (isAm) "ሳተላይት" else "Satellite"
-                            },
-                            fontSize = 10.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                        )
-                    }
-
-                    // Floating Action Button: + REPORT INCIDENT
+                    // Report a Fake button
                     Button(
                         onClick = onReportIncidentClick,
-                        colors = ButtonDefaults.buttonColors(containerColor = EthioRed),
-                        shape = RoundedCornerShape(22.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = SuspectRedBright, contentColor = BrandWhite),
+                        shape = RoundedCornerShape(24.dp),
                         modifier = Modifier
                             .align(Alignment.BottomStart)
                             .padding(14.dp)
-                            .heightIn(min = 48.dp)
+                            .height(48.dp)
                             .testTag("map_report_incident_fab")
                     ) {
-                        Icon(Icons.Default.AddAlert, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.AddAlert, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isAm) "ሪፖርት አድርግ" else "REPORT INCIDENT",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
+                            // [AM-REVIEW]
+                            text = if (isAm) "ሀሰተኛ ሪፖርት" else "Report a Fake",
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold
                         )
                     }
                 }
             }
 
-            // Location status / permission notice
+            // Location status
             if (isLocating || myLocation != null || locationProblem != null) {
                 item {
                     Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                         if (isLocating) {
                             Text(
-                                text = if (isAm) "አካባቢዎን በማግኘት ላይ…" else "Finding your location…",
-                                fontSize = 12.sp
+                                // [AM-REVIEW]
+                                text = if (isAm) "አካባቢዎን በመፈለግ ላይ…" else "Finding your location…",
+                                fontSize = 12.sp,
+                                color = colors.textSecondary
                             )
                         }
                         myLocation?.let { (lat, lng) ->
                             Text(
-                                text = (if (isAm) "የእርስዎ GPS አካባቢ: " else "Your GPS location: ") +
+                                text = (if (isAm) "የእርስዎ አካባቢ: " else "Your location: ") +
                                     "%.5f, %.5f".format(lat, lng),
-                                color = Color(0xFF1976D2),
+                                color = colors.genuineFg,
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -543,6 +489,7 @@ fun FraudMapScreen(
                         locationProblem?.let { problem ->
                             Spacer(modifier = Modifier.height(6.dp))
                             PermissionNotice(
+                                // [AM-REVIEW]
                                 title = if (isAm) "አካባቢ ያስፈልጋል" else "Location access needed",
                                 message = problem,
                                 buttonText = if (locationPermanentlyDenied) {
@@ -564,60 +511,33 @@ fun FraudMapScreen(
                 }
             }
 
-            // Live Firestore City Alerts section (shown only when real backend alerts exist)
-            if (cityAlerts.isNotEmpty()) {
-                item {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (isAm) "ቀጥታ የከተማ ማስጠንቀቂያዎች" else "Live City Alerts",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
-                        Surface(color = Color(0xFFFFEBEE), shape = RoundedCornerShape(10.dp)) {
-                            Text(
-                                text = "${cityAlerts.size} Live",
-                                color = EthioRed,
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.Bold,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                            )
-                        }
-                    }
-                }
-                items(cityAlerts, key = { "live_${it.id}" }) { alert ->
-                    LiveCityAlertCard(alert = alert, onShare = { shareAlertMessage(alert.title, alert.message) })
-                }
-            }
-
-            // Nearby Incident Feed Header
+            // Nearby Feed Header
             item {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(start = 16.dp, end = 16.dp, top = 18.dp, bottom = 8.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.LocationOn, contentDescription = null, tint = EthioGreen, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Radar, contentDescription = null, tint = colors.accentFg, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = if (isAm) "የካርታ ፒኖች እና ሪፖርቶች" else "Pinned Reports & Hotspots",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                            // [AM-REVIEW]
+                            text = if (isAm) "የአካባቢ ማስጠንቀቂያዎች" else "Nearby Reports",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = colors.textPrimary
                         )
                     }
                     Surface(
-                        color = Color(0xFFE8F5E9),
+                        color = colors.genuineBg,
+                        border = BorderStroke(1.dp, colors.genuineBorder),
                         shape = RoundedCornerShape(12.dp)
                     ) {
                         Text(
-                            "${mapPins.size} ${if (isAm) "ፒኖች" else "Pinned"}",
-                            color = EthioGreen,
+                            text = "${filteredHotspots.size} Active",
+                            color = colors.genuineFg,
                             fontSize = 11.sp,
                             fontWeight = FontWeight.Bold,
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
@@ -626,169 +546,81 @@ fun FraudMapScreen(
                 }
             }
 
-            // User-submitted real local incident pins
-            items(filteredIncidents, key = { "inc_${it.id}" }) { inc ->
-                val pinId = "inc_${inc.id}"
-                val isSelected = selectedPinId == pinId
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = SurfaceContainerLowest,
-                    border = BorderStroke(
-                        width = if (isSelected) 2.dp else 1.dp,
-                        color = if (isSelected) Color(0xFF1D4ED8) else MaterialTheme.colorScheme.surfaceContainerHighest
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .clickable {
-                            selectedPinId = pinId
-                            focusCamera(inc.latitude, inc.longitude)
-                        }
-                        .testTag("incident_item_${inc.id}")
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Surface(color = Color(0xFFEFF6FF), shape = RoundedCornerShape(8.dp)) {
-                                Text(
-                                    text = "${if (isAm) "የእርስዎ ሪፖርት" else "YOUR REPORT"} • ${inc.denomination} ETB",
-                                    color = Color(0xFF1D4ED8),
-                                    fontSize = 10.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
-                                )
-                            }
-                            Text(
-                                text = inc.riskLevel,
-                                color = MaterialTheme.colorScheme.outline,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = inc.subCity.ifBlank { if (isAm) "የተመዘገበ ቦታ" else "Recorded Location" },
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 14.sp
-                        )
-                        if (inc.serialNumber.isNotBlank()) {
-                            Text(
-                                text = "SN: ${inc.serialNumber}",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            OutlinedButton(
-                                onClick = { evidenceIncident = inc },
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            ) {
-                                Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isAm) "ዝርዝር" else "Details", fontSize = 12.sp)
-                            }
-                            Button(
-                                onClick = {
-                                    shareAlertMessage(
-                                        title = "${inc.denomination} ETB • ${inc.subCity}",
-                                        detail = "Serial: ${inc.serialNumber.ifBlank { "N/A" }} • ${inc.notes}"
-                                    )
-                                },
-                                colors = ButtonDefaults.buttonColors(containerColor = EthioGreen),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                            ) {
-                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isAm) "አጋራ" else "Share Alert", fontSize = 12.sp)
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Community Hotspot Cards (Demo Data clearly labeled)
-            items(filteredHotspots, key = { it.id }) { hotspot ->
+            // Detailed Incident Cards in Feed
+            items(filteredHotspots) { hotspot ->
                 val isCritical = hotspot.risk == RiskLevel.HIGH
-                val isSelected = selectedPinId == hotspot.id
-                val badgeColor = when (hotspot.risk) {
-                    RiskLevel.HIGH -> EthioRed
-                    RiskLevel.MEDIUM -> Color(0xFF92400E)
-                    RiskLevel.LOW -> EthioGreen
+                val isMed = hotspot.risk == RiskLevel.MEDIUM
+                val badgeColor = when {
+                    isCritical -> colors.suspectFg
+                    isMed -> colors.amberFg
+                    else -> colors.genuineFg
                 }
-                val badgeBg = when (hotspot.risk) {
-                    RiskLevel.HIGH -> Color(0xFFFFEBEE)
-                    RiskLevel.MEDIUM -> Color(0xFFFEF3C7)
-                    RiskLevel.LOW -> Color(0xFFE8F5E9)
+                val badgeBg = when {
+                    isCritical -> colors.suspectBg
+                    isMed -> colors.amberBg
+                    else -> colors.genuineBg
+                }
+                val badgeBorder = when {
+                    isCritical -> colors.suspectBorder
+                    isMed -> colors.amberBorder
+                    else -> colors.genuineBorder
+                }
+                val riskLabel = when {
+                    isCritical -> if (isAm) "ከፍተኛ ስጋት" else "High Risk"
+                    isMed -> if (isAm) "መጠነኛ ስጋት" else "Medium Risk"
+                    else -> if (isAm) "ዝቅተኛ ስጋት" else "Low Risk"
                 }
 
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = SurfaceContainerLowest,
-                    border = BorderStroke(
-                        width = if (isSelected) 2.dp else 1.dp,
-                        color = if (isSelected) badgeColor else MaterialTheme.colorScheme.surfaceContainerHighest
-                    ),
+                    shape = RoundedCornerShape(20.dp),
+                    color = colors.card,
+                    border = BorderStroke(1.dp, colors.border),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 6.dp)
-                        .clickable {
-                            selectedPinId = hotspot.id
-                            focusCamera(hotspot.lat, hotspot.lng)
-                        }
+                        .clip(RoundedCornerShape(20.dp))
+                        .clickable { selectedHotspot = hotspot }
                         .testTag("hotspot_item_${hotspot.id}")
                 ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
+                    Column(modifier = Modifier.padding(16.dp)) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Surface(
-                                shape = RoundedCornerShape(8.dp),
-                                color = badgeBg
+                                shape = RoundedCornerShape(10.dp),
+                                color = badgeBg,
+                                border = BorderStroke(1.dp, badgeBorder)
                             ) {
                                 Row(
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = when (hotspot.risk) {
-                                            RiskLevel.HIGH -> Icons.Default.Cancel
-                                            RiskLevel.MEDIUM -> Icons.Default.WarningAmber
-                                            RiskLevel.LOW -> Icons.Default.CheckCircle
-                                        },
+                                        if (isCritical) Icons.Default.Warning else if (isMed) Icons.Default.Info else Icons.Default.CheckCircle,
                                         contentDescription = null,
                                         tint = badgeColor,
-                                        modifier = Modifier.size(11.dp)
+                                        modifier = Modifier.size(13.dp)
                                     )
                                     Spacer(modifier = Modifier.width(4.dp))
                                     Text(
-                                        text = when (hotspot.risk) {
-                                            RiskLevel.HIGH -> if (isAm) "ከፍተኛ አደጋ • 200 ብር" else "HIGH RISK • ${hotspot.reportsCount} REPORTS"
-                                            RiskLevel.MEDIUM -> if (isAm) "መካከለኛ አደጋ" else "MEDIUM RISK • ${hotspot.reportsCount} REPORTS"
-                                            RiskLevel.LOW -> if (isAm) "ዝቅተኛ አደጋ" else if (hotspot.reportsCount == 0) "VERIFIED CLEAN ZONE" else "LOW RISK • ${hotspot.reportsCount} REPORTS"
-                                        },
+                                        text = riskLabel,
                                         color = badgeColor,
-                                        fontSize = 10.sp,
+                                        fontSize = 11.sp,
                                         fontWeight = FontWeight.Bold
                                     )
                                 }
                             }
 
                             Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Schedule, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(12.dp))
+                                Icon(Icons.Default.Schedule, contentDescription = null, tint = colors.textSecondary, modifier = Modifier.size(13.dp))
                                 Spacer(modifier = Modifier.width(4.dp))
-                                Text(hotspot.timeAgo, fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                                Text(hotspot.timeAgo, fontSize = 11.sp, color = colors.textSecondary)
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
 
                         Row(
                             modifier = Modifier.fillMaxWidth(),
@@ -798,114 +630,118 @@ fun FraudMapScreen(
                             Text(
                                 text = if (isAm) hotspot.nameAm else hotspot.nameEn,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp,
+                                fontSize = 15.sp,
+                                color = colors.textPrimary,
                                 modifier = Modifier.weight(1f)
                             )
                             Surface(
-                                color = SurfaceContainerLow,
+                                color = colors.cardSubtle,
+                                border = BorderStroke(1.dp, colors.border),
                                 shape = RoundedCornerShape(8.dp)
                             ) {
                                 Text(
                                     "${hotspot.distanceKm} km",
-                                    fontSize = 10.sp,
+                                    fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = EthioGreen,
-                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    color = colors.textPrimary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
                                 )
                             }
                         }
 
-                        Spacer(modifier = Modifier.height(4.dp))
+                        Spacer(modifier = Modifier.height(6.dp))
 
                         Text(
                             text = hotspot.batchDescription,
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            fontSize = 13.sp,
+                            lineHeight = 18.sp,
+                            color = colors.textSecondary
                         )
 
-                        Spacer(modifier = Modifier.height(10.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
 
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             OutlinedButton(
-                                onClick = { evidenceHotspot = hotspot },
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                onClick = { selectedHotspot = hotspot },
+                                border = BorderStroke(1.dp, colors.border),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).height(48.dp)
                             ) {
-                                Icon(Icons.Default.Visibility, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Default.Visibility, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isAm) "ዝርዝር እይ" else "View Evidence", fontSize = 11.sp)
+                                Text(
+                                    // [AM-REVIEW]
+                                    text = if (isAm) "ዝርዝር" else "Details",
+                                    color = colors.textPrimary,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
 
                             Button(
                                 onClick = {
-                                    shareAlertMessage(
-                                        title = if (isAm) hotspot.nameAm else hotspot.nameEn,
-                                        detail = hotspot.batchDescription
-                                    )
+                                    val shareText = "ETB Verify warning: Fake notes reported near ${hotspot.nameEn} (${hotspot.subCity}). ${hotspot.batchDescription}"
+                                    val intent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_TEXT, shareText)
+                                    }
+                                    context.startActivity(Intent.createChooser(intent, "Share Warning"))
                                 },
-                                colors = ButtonDefaults.buttonColors(containerColor = if (isCritical) EthioRed else EthioGreen),
-                                shape = RoundedCornerShape(8.dp),
-                                modifier = Modifier.weight(1f).heightIn(min = 48.dp)
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = BrandLime,
+                                    contentColor = BrandInk
+                                ),
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.weight(1f).height(48.dp)
                             ) {
-                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(15.dp))
+                                Icon(Icons.Default.Share, contentDescription = null, modifier = Modifier.size(16.dp))
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(if (isAm) "ነጋዴዎችን አስጠንቅቅ" else "Warn Merchants", fontSize = 11.sp)
+                                Text(
+                                    // [AM-REVIEW]
+                                    text = if (isAm) "አጋራ" else "Share Alert",
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
                 }
             }
 
-            if (mapPins.isEmpty()) {
-                item {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(32.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = if (isAm) "ከዚህ ማጣሪያ ጋር የሚዛመዱ ፒኖች የሉም።"
-                            else "No alert pins match this filter.",
-                            color = MaterialTheme.colorScheme.outline,
-                            fontSize = 13.sp
-                        )
-                    }
-                }
-            }
-
-            // Honest Demo Data Note
+            // Sample data info banner
             item {
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = Color(0xFFEFF5FF),
-                    border = BorderStroke(1.dp, Color(0xFFCFE1FF)),
+                    shape = RoundedCornerShape(18.dp),
+                    color = colors.infoBg,
+                    border = BorderStroke(1.dp, colors.infoBorder),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(16.dp)
                 ) {
                     Row(
-                        modifier = Modifier.padding(12.dp),
+                        modifier = Modifier.padding(14.dp),
                         verticalAlignment = Alignment.Top
                     ) {
-                        Icon(Icons.Default.Security, contentDescription = null, tint = Color(0xFF1976D2), modifier = Modifier.size(20.dp))
+                        Icon(Icons.Default.Info, contentDescription = null, tint = colors.infoFg, modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(10.dp))
                         Column {
                             Text(
-                                text = if (isAm) "የማህበረሰብ ሪፖርቶች (የናሙና መረጃ)" else "Community hotspots (demo data)",
+                                // [AM-REVIEW]
+                                text = if (isAm) "የማህበረሰብ ሪፖርቶች (የናሙና መረጃ)" else "Community reports (sample data)",
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 12.sp,
-                                color = Color(0xFF0D47A1)
+                                fontSize = 13.sp,
+                                color = colors.infoFg
                             )
+                            Spacer(modifier = Modifier.height(2.dp))
                             Text(
+                                // [AM-REVIEW]
                                 text = if (isAm)
-                                    "የተጨመሩ የግል ሪፖርቶች እና ቀጥታ የከተማ ማስጠንቀቂያዎች በካርታው ላይ አብረው ይታያሉ።"
+                                    "ይህ ካርታ የናሙና ቦታዎችን ያሳያል። ሀሰተኛ ብር ካዩ ከላይ ያለውን ሪፖርት ቁልፍ ይጠቀሙ።"
                                 else
-                                    "Sample Addis Ababa hotspots are shown for reference alongside your saved GPS reports and any live city alerts.",
-                                fontSize = 11.sp,
-                                lineHeight = 15.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    "This map shows sample hotspot data for preview. Use Report a Fake above if you spot a suspect note.",
+                                fontSize = 12.sp,
+                                lineHeight = 17.sp,
+                                color = colors.textSecondary
                             )
                         }
                     }
@@ -913,163 +749,50 @@ fun FraudMapScreen(
             }
         }
     }
-
-    // Hotspot Evidence Modal Sheet
-    evidenceHotspot?.let { hotspot ->
-        ModalBottomSheet(
-            onDismissRequest = { evidenceHotspot = null },
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
-            ) {
-                Text(
-                    text = if (isAm) hotspot.nameAm else hotspot.nameEn,
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 17.sp
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = "${hotspot.subCity} • ${hotspot.distanceKm} km • %.4f, %.4f".format(hotspot.lat, hotspot.lng),
-                    color = MaterialTheme.colorScheme.outline,
-                    fontSize = 12.sp
-                )
-                Spacer(modifier = Modifier.height(12.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = SurfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(
-                            text = if (isAm) "የሪፖርት ማጠቃለያ" else "Report Summary",
-                            fontWeight = FontWeight.Bold,
-                            fontSize = 13.sp
-                        )
-                        Text(hotspot.batchDescription, fontSize = 12.sp)
-                        Text(
-                            text = "${if (isAm) "የሪፖርት ብዛት" else "Reports"}: ${hotspot.reportsCount} • ${hotspot.timeAgo}",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-                Spacer(modifier = Modifier.height(14.dp))
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    OutlinedButton(
-                        onClick = {
-                            selectedPinId = hotspot.id
-                            focusCamera(hotspot.lat, hotspot.lng)
-                            evidenceHotspot = null
-                        },
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) {
-                        Text(if (isAm) "ካርታ ላይ አሳይ" else "Focus on Map")
-                    }
-                    Button(
-                        onClick = {
-                            evidenceHotspot = null
-                            onReportIncidentClick()
-                        },
-                        colors = ButtonDefaults.buttonColors(containerColor = EthioRed),
-                        modifier = Modifier.weight(1f).heightIn(min = 48.dp)
-                    ) {
-                        Text(if (isAm) "ሪፖርት አድርግ" else "Report Similar", color = Color.White)
-                    }
-                }
-                Spacer(modifier = Modifier.height(16.dp))
-            }
-        }
     }
 
-    // Local Incident Details Modal Sheet
-    evidenceIncident?.let { inc ->
+    selectedHotspot?.let { spot ->
         ModalBottomSheet(
-            onDismissRequest = { evidenceIncident = null },
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
+            onDismissRequest = { selectedHotspot = null },
+            containerColor = colors.card,
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 12.dp)
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 32.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Text(
-                    text = "${inc.denomination} ETB • ${inc.subCity.ifBlank { "My Report" }}",
-                    fontWeight = FontWeight.ExtraBold,
-                    fontSize = 17.sp
+                    text = if (isAm) spot.nameAm else spot.nameEn,
+                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                    color = colors.textPrimary
                 )
-                Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "%.5f, %.5f • %s".format(inc.latitude, inc.longitude, inc.riskLevel),
-                    color = MaterialTheme.colorScheme.outline,
-                    fontSize = 12.sp
+                    text = "${spot.subCity} · ${spot.distanceKm} km · ${spot.timeAgo} · ${spot.reportsCount} reports",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.textSecondary
                 )
-                Spacer(modifier = Modifier.height(12.dp))
-                Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = SurfaceContainerLow,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(modifier = Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text("Serial: ${inc.serialNumber.ifBlank { "N/A" }}", fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                        if (inc.notes.isNotBlank()) {
-                            Text(inc.notes, fontSize = 12.sp)
-                        }
-                    }
-                }
-                Spacer(modifier = Modifier.height(14.dp))
+                Text(
+                    text = spot.batchDescription,
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = colors.textPrimary
+                )
                 Button(
                     onClick = {
-                        selectedPinId = "inc_${inc.id}"
-                        focusCamera(inc.latitude, inc.longitude)
-                        evidenceIncident = null
+                        selectedHotspot = null
+                        onNavigateToScan()
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = EthioGreen),
-                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandLime, contentColor = BrandInk),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth().height(52.dp)
                 ) {
-                    Text(if (isAm) "ካርታ ላይ አሳይ" else "Focus on Map", color = Color.White)
+                    Icon(Icons.Default.DocumentScanner, contentDescription = null, modifier = Modifier.size(20.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    // [AM-REVIEW]
+                    Text(if (isAm) "ብር ይፈትሹ" else "Check a Banknote", fontWeight = FontWeight.Bold)
                 }
-                Spacer(modifier = Modifier.height(16.dp))
-            }
-        }
-    }
-}
-
-@Composable
-private fun LiveCityAlertCard(
-    alert: CityAlert,
-    onShare: () -> Unit
-) {
-    val accent = when (alert.alertSeverity) {
-        AlertSeverity.CRITICAL -> EthioRed
-        AlertSeverity.WARNING -> Color(0xFFD97706)
-        AlertSeverity.INFO -> Color(0xFF1976D2)
-    }
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = SurfaceContainerLowest,
-        border = BorderStroke(1.dp, accent.copy(alpha = 0.4f)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 4.dp)
-    ) {
-        Row(
-            modifier = Modifier.padding(12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Icons.Default.Campaign, contentDescription = null, tint = accent, modifier = Modifier.size(22.dp))
-            Spacer(modifier = Modifier.width(10.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(alert.title, fontWeight = FontWeight.Bold, fontSize = 13.sp)
-                Text(alert.message, fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            IconButton(onClick = onShare) {
-                Icon(Icons.Default.Share, contentDescription = "Share alert", tint = accent)
             }
         }
     }

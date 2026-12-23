@@ -5,7 +5,6 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
 import android.content.pm.PackageManager
-import android.location.LocationManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -31,15 +30,6 @@ private const val COARSE = Manifest.permission.ACCESS_COARSE_LOCATION
 fun hasLocationPermission(context: Context): Boolean =
     ContextCompat.checkSelfPermission(context, FINE) == PackageManager.PERMISSION_GRANTED ||
             ContextCompat.checkSelfPermission(context, COARSE) == PackageManager.PERMISSION_GRANTED
-
-/** True if GPS or network location provider is currently enabled on the device. */
-fun isDeviceLocationEnabled(context: Context): Boolean {
-    val manager = context.getSystemService(Context.LOCATION_SERVICE) as? LocationManager ?: return false
-    return runCatching {
-        manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ||
-            manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)
-    }.getOrDefault(false)
-}
 
 /**
  * Returns a function that shows the system location prompt.
