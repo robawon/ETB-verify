@@ -21,7 +21,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.data.repository.IntelligenceRepository
 import com.example.domain.model.HotspotZone
 import com.example.domain.model.RiskLevel
 import com.example.presentation.components.BottomShieldNavigation
@@ -37,7 +36,9 @@ import com.example.ui.theme.*
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlertsScreen(
-    intelRepo: IntelligenceRepository,
+    liveHotspots: List<HotspotZone>,
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
     onNavigateToHome: () -> Unit,
     onNavigateToScan: () -> Unit,
     onNavigateToMap: () -> Unit,
@@ -47,7 +48,7 @@ fun AlertsScreen(
     val langManager = LocalAppLanguage.current
     val isAm = langManager.isAmharic()
     val colors = ETBTheme.colors
-    val hotspots = remember { intelRepo.getHotspots() }
+    val hotspots = liveHotspots
     var selectedAlert by remember { mutableStateOf<HotspotZone?>(null) }
 
     GlowingAppBackground {
@@ -96,13 +97,77 @@ fun AlertsScreen(
                         )
                         Text(
                             // [AM-REVIEW]
-                            text = if (isAm) "ዝርዝር ለማየት ማንኛውንም ማስጠንቀቂያ ይንኩ (የናሙና መረጃ)" else "Select a warning for details. Sample local data.",
+                            text = if (isAm) "ዝርዝር ለማየት ማንኛውንም ማስጠንቀቂያ ይንኩ (የቀጥታ ማመሳሰል)" else "Select a warning for details. Live cloud sync.",
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.textSecondary
                         )
                     }
                     Spacer(modifier = Modifier.height(AppSpace.md))
                     HorizontalDivider(color = colors.border, thickness = 1.dp)
+                }
+
+                if (isLoading && hotspots.isEmpty()) {
+                    item {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = AppSpace.xxl),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            CircularProgressIndicator(color = BrandLime)
+                        }
+                    }
+                } else if (errorMessage != null && hotspots.isEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(AppSpace.lg),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(AppSpace.xs)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.CloudOff,
+                                contentDescription = null,
+                                tint = colors.suspectFg,
+                                modifier = Modifier.size(32.dp)
+                            )
+                            Text(
+                                text = errorMessage,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.suspectFg
+                            )
+                        }
+                    }
+                } else if (hotspots.isEmpty()) {
+                    item {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(AppSpace.xl),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(AppSpace.xs)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.VerifiedUser,
+                                contentDescription = null,
+                                tint = colors.genuineFg,
+                                modifier = Modifier.size(36.dp)
+                            )
+                            Text(
+                                // [AM-REVIEW]
+                                text = if (isAm) "ምንም የቀጥታ ማስጠንቀቂያ የለም" else "No live warnings yet",
+                                style = MaterialTheme.typography.titleMedium,
+                                color = colors.textPrimary
+                            )
+                            Text(
+                                // [AM-REVIEW]
+                                text = if (isAm) "ሪፖርት ሲላክ እዚህ ወዲያው ይታያል።" else "Community counterfeit reports will appear here in real time.",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = colors.textSecondary
+                            )
+                        }
+                    }
                 }
 
                 itemsIndexed(hotspots, key = { _, h -> h.id }) { index, hotspot ->

@@ -1,0 +1,281 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile metadata owned exclusively by the signed-in user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the profile owner."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name shown inside the app."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the profile was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScanRecord": {
+      "title": "ScanRecord",
+      "description": "Private banknote inspection scan record synced for the authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the scan owner."
+        },
+        "denomination": {
+          "type": "integer",
+          "description": "Banknote denomination in ETB (10, 50, 100, 200, or 0 for batch)."
+        },
+        "genuine": {
+          "type": "boolean",
+          "description": "Whether the banknote was classified as genuine."
+        },
+        "confidence": {
+          "type": "number",
+          "description": "Classifier confidence score between 0.0 and 1.0."
+        },
+        "serialNumber": {
+          "type": "string",
+          "description": "Detected or entered banknote serial number."
+        },
+        "latitude": {
+          "type": "number",
+          "description": "Latitude where the scan occurred."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Longitude where the scan occurred."
+        },
+        "locationName": {
+          "type": "string",
+          "description": "Human-readable area label for the scan."
+        },
+        "defectsSummary": {
+          "type": "string",
+          "description": "Summary of detected anomalies or notes."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional user notes attached to the scan."
+        },
+        "localPhotoPath": {
+          "type": "string",
+          "description": "Optional device-local path to the saved scan photo on the originating device."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the scan record was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the scan record was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "denomination",
+        "genuine",
+        "confidence",
+        "serialNumber",
+        "latitude",
+        "longitude",
+        "locationName",
+        "defectsSummary",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "IncidentReport": {
+      "title": "IncidentReport",
+      "description": "Owner-only counterfeit incident report submitted by the authenticated user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the reporter."
+        },
+        "denomination": {
+          "type": "integer",
+          "description": "Reported note denomination in ETB (10, 50, 100, or 200)."
+        },
+        "serialNumber": {
+          "type": "string",
+          "description": "Reported banknote serial number."
+        },
+        "riskLevel": {
+          "type": "string",
+          "enum": [
+            "LOW",
+            "MEDIUM",
+            "HIGH"
+          ],
+          "description": "Severity level of the counterfeit report."
+        },
+        "subCity": {
+          "type": "string",
+          "description": "Sub-city or market district where the note was encountered."
+        },
+        "latitude": {
+          "type": "number",
+          "description": "Latitude coordinate for the report."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Longitude coordinate for the report."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Private description and context for the report."
+        },
+        "anonymous": {
+          "type": "boolean",
+          "description": "Whether the reporter requested anonymity."
+        },
+        "dispatched": {
+          "type": "boolean",
+          "description": "Whether the report was marked dispatched locally/cloud."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the report was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the report was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "denomination",
+        "serialNumber",
+        "riskLevel",
+        "subCity",
+        "latitude",
+        "longitude",
+        "notes",
+        "anonymous",
+        "dispatched",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SharedAlert": {
+      "title": "SharedAlert",
+      "description": "PII-free community counterfeit warning shared across signed-in users for live hotspots and duplicate serial detection.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the alert creator for owner-only edit/delete."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": [
+            "COMMUNITY"
+          ],
+          "description": "Explicit visibility marker required for community queries."
+        },
+        "denomination": {
+          "type": "integer",
+          "description": "Reported note denomination in ETB (10, 50, 100, or 200)."
+        },
+        "serialNumber": {
+          "type": "string",
+          "description": "Banknote serial number for duplicate-ring detection."
+        },
+        "subCity": {
+          "type": "string",
+          "description": "Sub-city or market district name."
+        },
+        "riskLevel": {
+          "type": "string",
+          "enum": [
+            "LOW",
+            "MEDIUM",
+            "HIGH"
+          ],
+          "description": "Risk severity for the community alert."
+        },
+        "latitude": {
+          "type": "number",
+          "description": "Approximate latitude for map clustering."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Approximate longitude for map clustering."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the alert was created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the alert was last updated."
+        }
+      },
+      "required": [
+        "userId",
+        "visibility",
+        "denomination",
+        "serialNumber",
+        "subCity",
+        "riskLevel",
+        "latitude",
+        "longitude",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Owner-only user profile document."
+    },
+    "/users/{userId}/scans/{scanId}": {
+      "schema": {
+        "$ref": "#/entities/ScanRecord"
+      },
+      "description": "Owner-only private scan history synced across devices."
+    },
+    "/incident_reports/{reportId}": {
+      "schema": {
+        "$ref": "#/entities/IncidentReport"
+      },
+      "description": "Owner-only counterfeit incident reports."
+    },
+    "/shared_alerts/{alertId}": {
+      "schema": {
+        "$ref": "#/entities/SharedAlert"
+      },
+      "description": "PII-free community counterfeit alerts visible to all authenticated users."
+    }
+  }
+}

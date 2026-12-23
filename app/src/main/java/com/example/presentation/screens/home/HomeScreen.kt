@@ -14,13 +14,17 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.Logout
 import androidx.compose.material.icons.automirrored.outlined.MenuBook
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,6 +47,8 @@ import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import coil.compose.AsyncImage
 import com.example.data.local.ScanRecordEntity
+import com.example.domain.model.HotspotZone
+import com.example.domain.model.RiskLevel
 import com.example.presentation.components.BottomShieldNavigation
 import com.example.presentation.components.BrandLogo
 import com.example.presentation.components.GlowingAppBackground
@@ -62,13 +68,6 @@ private data class CompactAlertPill(
     val isHigh: Boolean
 )
 
-private val homeAlertPills = listOf(
-    // [AM-REVIEW]
-    CompactAlertPill("Adama", "አዳማ", "200 ETB · 2h", isHigh = true),
-    CompactAlertPill("Merkato", "መርካቶ", "200 ETB · 5h", isHigh = true),
-    CompactAlertPill("Hawassa", "ሀዋሳ", "100 ETB · 1d", isHigh = false)
-)
-
 /**
  * High-contrast signature Home screen inspired by the attached reference:
  * - Vibrant lime rounded top header sheet with top bar, inner light-lime summary/action card,
@@ -85,6 +84,9 @@ fun HomeScreen(
     totalCount: Int,
     genuineCount: Int,
     counterfeitCount: Int,
+    liveHotspots: List<HotspotZone> = emptyList(),
+    userDisplayName: String? = null,
+    onSignOut: () -> Unit = {},
     onNavigateToScan: () -> Unit,
     onNavigateToMap: () -> Unit,
     onNavigateToReport: () -> Unit,
@@ -101,6 +103,18 @@ fun HomeScreen(
     val colors = ETBTheme.colors
     val haptics = LocalHapticFeedback.current
     val view = LocalView.current
+    var showSignOutDialog by remember { mutableStateOf(false) }
+
+    val homeAlertPills = remember(liveHotspots) {
+        liveHotspots.take(6).map { zone ->
+            CompactAlertPill(
+                placeEn = zone.subCity.ifBlank { zone.nameEn },
+                placeAm = zone.nameAm.ifBlank { zone.subCity },
+                detail = "${zone.reportsCount} report${if (zone.reportsCount == 1) "" else "s"} · ${zone.timeAgo}",
+                isHigh = zone.risk == RiskLevel.HIGH
+            )
+        }
+    }
 
     // Status bar icons stay dark over the bright lime top header sheet
     SideEffect {
@@ -241,6 +255,32 @@ fun HomeScreen(
                                             ),
                                             color = BrandWhite,
                                             maxLines = 1
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(8.dp))
+
+                                // Dark rounded-square Sign-Out button
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = BrandInk,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            showSignOutDialog = true
+                                        }
+                                        .testTag("sign_out_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.Logout,
+                                            contentDescription = if (isAm) "ውጣ" else "Sign out",
+                                            tint = BrandLime,
+                                            modifier = Modifier.size(18.dp)
                                         )
                                     }
                                 }
@@ -478,58 +518,107 @@ fun HomeScreen(
                             }
                         }
 
-                        items(homeAlertPills) { pill ->
-                            val badgeFg = if (pill.isHigh) colors.suspectFg else colors.amberFg
-                            val badgeBg = if (pill.isHigh) colors.suspectBg else colors.amberBg
-                            Surface(
-                                shape = RoundedCornerShape(16.dp),
-                                color = lowerCardBg,
-                                border = BorderStroke(1.dp, lowerCardBorder),
-                                modifier = Modifier
-                                    .height(60.dp)
-                                    .clip(RoundedCornerShape(16.dp))
-                                    .clickable {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onNavigateToAlerts()
-                                    }
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 12.dp),
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        if (homeAlertPills.isEmpty()) {
+                            item {
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = lowerCardBg,
+                                    border = BorderStroke(1.dp, lowerCardBorder),
+                                    modifier = Modifier
+                                        .height(60.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onNavigateToAlerts()
+                                        }
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(34.dp)
-                                            .clip(CircleShape)
-                                            .background(badgeBg),
-                                        contentAlignment = Alignment.Center
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.WarningAmber,
+                                            imageVector = Icons.Outlined.CloudDone,
                                             contentDescription = null,
-                                            tint = badgeFg,
-                                            modifier = Modifier.size(18.dp)
+                                            tint = colors.genuineFg,
+                                            modifier = Modifier.size(20.dp)
                                         )
+                                        Column {
+                                            Text(
+                                                // [AM-REVIEW]
+                                                text = if (isAm) "የቀጥታ ማስጠንቀቂያዎች ዝግጁ" else "Live alerts active",
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 13.sp
+                                                ),
+                                                color = colors.textPrimary,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                // [AM-REVIEW]
+                                                text = if (isAm) "አሁን አዲስ ሪፖርት የለም" else "No active warnings yet",
+                                                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
+                                                color = colors.textSecondary,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
-                                    Column {
-                                        Text(
-                                            text = if (isAm) pill.placeAm else pill.placeEn,
-                                            style = MaterialTheme.typography.titleSmall.copy(
-                                                fontWeight = FontWeight.SemiBold,
-                                                fontSize = 14.sp
-                                            ),
-                                            color = colors.textPrimary,
-                                            maxLines = 1
-                                        )
-                                        Text(
-                                            text = pill.detail,
-                                            style = MaterialTheme.typography.bodySmall.copy(
-                                                fontSize = 11.sp
-                                            ).tabular(),
-                                            color = colors.textSecondary,
-                                            maxLines = 1
-                                        )
+                                }
+                            }
+                        } else {
+                            items(homeAlertPills) { pill ->
+                                val badgeFg = if (pill.isHigh) colors.suspectFg else colors.amberFg
+                                val badgeBg = if (pill.isHigh) colors.suspectBg else colors.amberBg
+                                Surface(
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = lowerCardBg,
+                                    border = BorderStroke(1.dp, lowerCardBorder),
+                                    modifier = Modifier
+                                        .height(60.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            onNavigateToAlerts()
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(34.dp)
+                                                .clip(CircleShape)
+                                                .background(badgeBg),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.WarningAmber,
+                                                contentDescription = null,
+                                                tint = badgeFg,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        Column {
+                                            Text(
+                                                text = if (isAm) pill.placeAm else pill.placeEn,
+                                                style = MaterialTheme.typography.titleSmall.copy(
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    fontSize = 14.sp
+                                                ),
+                                                color = colors.textPrimary,
+                                                maxLines = 1
+                                            )
+                                            Text(
+                                                text = pill.detail,
+                                                style = MaterialTheme.typography.bodySmall.copy(
+                                                    fontSize = 11.sp
+                                                ).tabular(),
+                                                color = colors.textSecondary,
+                                                maxLines = 1
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -689,6 +778,55 @@ fun HomeScreen(
                 }
             }
         }
+    }
+
+    if (showSignOutDialog) {
+        AlertDialog(
+            onDismissRequest = { showSignOutDialog = false },
+            containerColor = colors.card,
+            titleContentColor = colors.textPrimary,
+            textContentColor = colors.textSecondary,
+            title = {
+                Text(
+                    // [AM-REVIEW]
+                    text = if (isAm) "ከመለያ መውጣት" else "Sign out?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                val accountLabel = userDisplayName?.takeIf { it.isNotBlank() }
+                Text(
+                    // [AM-REVIEW]
+                    text = if (isAm) {
+                        if (accountLabel != null) "ከ $accountLabel መለያ መውጣት ይፈልጋሉ? የደመና መረጃዎ ይቀመጣል።"
+                        else "ከመለያዎ መውጣት ይፈልጋሉ? የደመና መረጃዎ ይቀመጣል።"
+                    } else {
+                        if (accountLabel != null) "Sign out from $accountLabel? Your synced scans and reports stay saved in the cloud."
+                        else "Your synced scans and reports stay saved in the cloud."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        showSignOutDialog = false
+                        onSignOut()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandLime, contentColor = BrandInk),
+                    modifier = Modifier.testTag("confirm_sign_out_button")
+                ) {
+                    Text(if (isAm) "ውጣ" else "Sign out", fontWeight = FontWeight.SemiBold)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showSignOutDialog = false },
+                    modifier = Modifier.testTag("cancel_sign_out_button")
+                ) {
+                    Text(if (isAm) "ይቅር" else "Cancel", color = colors.textSecondary)
+                }
+            }
+        )
     }
 }
 

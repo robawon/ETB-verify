@@ -26,11 +26,9 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.data.repository.IntelligenceRepository
 import com.example.domain.model.HotspotZone
 import com.example.domain.model.RiskLevel
 import com.example.presentation.components.BottomShieldNavigation
-import com.example.presentation.components.DemoBadge
 import com.example.presentation.components.GlowingAppBackground
 import com.example.presentation.components.LimeWaveHeroCard
 import com.example.presentation.components.LocationPermissionStatus
@@ -48,7 +46,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FraudMapScreen(
-    intelRepo: IntelligenceRepository,
+    liveHotspots: List<HotspotZone>,
+    isLoading: Boolean = false,
+    errorMessage: String? = null,
     onNavigateToHome: () -> Unit,
     onNavigateToScan: () -> Unit,
     onNavigateToAlerts: () -> Unit,
@@ -58,7 +58,7 @@ fun FraudMapScreen(
     val langManager = LocalAppLanguage.current
     val isAm = langManager.isAmharic()
     val colors = ETBTheme.colors
-    val hotspots = remember { intelRepo.getHotspots() }
+    val hotspots = liveHotspots
 
     var selectedFilter by remember { mutableStateOf("All Notes") }
     var selectedHotspot by remember { mutableStateOf<HotspotZone?>(null) }
@@ -211,9 +211,25 @@ fun FraudMapScreen(
                     Spacer(modifier = Modifier.height(10.dp))
                     Row(
                         modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.End
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        DemoBadge()
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = if (errorMessage != null) colors.suspectBg else colors.genuineBg,
+                            border = BorderStroke(1.dp, if (errorMessage != null) colors.suspectBorder else colors.genuineBorder)
+                        ) {
+                            Text(
+                                text = when {
+                                    errorMessage != null -> if (isAm) "የግንኙነት ችግር" else "Sync Error"
+                                    isLoading -> if (isAm) "በማመሳሰል ላይ…" else "Syncing…"
+                                    else -> if (isAm) "ቀጥታ ማመሳሰል" else "Live Sync"
+                                },
+                                color = if (errorMessage != null) colors.suspectFg else colors.genuineFg,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
                     }
                     Spacer(modifier = Modifier.height(8.dp))
                     OutlinedTextField(
