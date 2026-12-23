@@ -11,4 +11,8 @@ object Routes {
     const val ALERTS = "alerts"
     const val INTELLIGENCE = "intelligence"
     const val HISTORY = "history"
+    const val POLICY_CENTER = "policy_center"
+    const val POLICY_CENTER_WITH_TAB = "policy_center?tab={tab}"
+
+    fun policyCenterRoute(tab: String = "LEARN"): String = "policy_center?tab=$tab"
 }

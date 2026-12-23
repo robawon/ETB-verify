@@ -1,0 +1,83 @@
+{
+  "project": {
+    "name": "ETB verify",
+    "packageName": "com.etbverify.rbtvwq",
+    "plan": "spark",
+    "database": "(default)"
+  },
+  "collections": {
+    "offices": {
+      "description": "Bank branches and city admin offices created exclusively by the project owner in Firebase Console.",
+      "fields": {
+        "name": "string (1..120)",
+        "type": "enum: bank | city_admin",
+        "city": "string (1..80)",
+        "active": "boolean",
+        "createdAt": "timestamp"
+      }
+    },
+    "users": {
+      "description": "Staff and manager profiles. Self-registration is forced to level=staff, status=pending. Same-office approved manager approves/rejects/disables staff.",
+      "fields": {
+        "uid": "string (== doc id == auth.uid)",
+        "email": "string (3..254)",
+        "displayName": "string (1..120)",
+        "role": "enum: bank | city_admin",
+        "level": "enum: staff | manager",
+        "officeId": "string (active office matching role)",
+        "status": "enum: pending | approved | rejected | disabled",
+        "createdAt": "timestamp (== request.time)",
+        "updatedAt": "timestamp (== request.time)"
+      }
+    },
+    "reports": {
+      "description": "Counterfeit reports submitted by signed-in users (including anonymous public users). Requires atomic reportRateLimits write naming the reportId.",
+      "fields": {
+        "reporterUid": "string (== auth.uid)",
+        "denomination": "number (10 | 50 | 100 | 200)",
+        "serialNumber": "string (0..64)",
+        "confidence": "number (0..1)",
+        "locationText": "string (1..300)",
+        "latitude": "number optional (-90..90)",
+        "longitude": "number optional (-180..180)",
+        "notes": "string optional (0..1000)",
+        "bankOfficeId": "string (active bank office)",
+        "cityOfficeId": "string (active city_admin office)",
+        "status": "enum: submitted | bank_verified | investigating | closed",
+        "bankDecision": "enum optional: counterfeit | genuine",
+        "bankNotes": "string optional (0..1000)",
+        "bankUpdatedByUid": "string optional",
+        "cityNotes": "string optional (0..1000)",
+        "cityUpdatedByUid": "string optional",
+        "scannedAt": "timestamp (<= request.time)",
+        "createdAt": "timestamp (== request.time)",
+        "updatedAt": "timestamp (== request.time)"
+      }
+    },
+    "reportRateLimits": {
+      "description": "Per-UID cooldown guard enforcing 1 report per 60 seconds and binding lastReportId to the report created in the same batch.",
+      "fields": {
+        "lastReportId": "string (1..150, must exist after batch)",
+        "lastReportAt": "timestamp (== request.time)"
+      }
+    },
+    "alerts": {
+      "description": "Public counterfeit alerts published by approved city_admin users for their cityOfficeId.",
+      "fields": {
+        "title": "string (1..140)",
+        "titleAm": "string optional (0..140)",
+        "message": "string (1..1000)",
+        "messageAm": "string optional (0..1000)",
+        "cityOfficeId": "string (matching city_admin officeId)",
+        "city": "string (1..80)",
+        "severity": "enum: low | medium | high | critical",
+        "denomination": "number optional (10 | 50 | 100 | 200)",
+        "relatedSerial": "string optional (0..64)",
+        "active": "boolean",
+        "createdByUid": "string (== auth.uid)",
+        "createdAt": "timestamp (== request.time)",
+        "updatedAt": "timestamp (== request.time)"
+      }
+    }
+  }
+}

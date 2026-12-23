@@ -3,7 +3,6 @@ package com.example.domain.model
 enum class Denomination(val value: Int, val label: String) {
     ETB_200(200, "ETB 200"),
     ETB_100(100, "ETB 100"),
-    ETB_50(50, "ETB 50"),
     BATCH_ALL(0, "Batch Scan")
 }
 
@@ -19,12 +18,12 @@ data class ClassificationResult(
     val serialNumber: String,
     val timestamp: Long = System.currentTimeMillis(),
     val defects: List<String> = emptyList(),
-    val locationName: String = "Addis Ababa Central",
-    val verifiedSecurityFeaturesCount: Int = 8,
+    val locationName: String = "Location not recorded",
     val rawLabel: String = label,
     val allProbabilities: Map<String, Float> = emptyMap(),
     val isUncertain: Boolean = false,
-    val uncertainReason: String = ""
+    val uncertainReason: String = "",
+    val imagePath: String = ""
 ) {
     val formattedLabel: String
         get() = formatModelLabel(rawLabel.ifEmpty { label })

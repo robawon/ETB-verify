@@ -1,40 +1,53 @@
 package com.example.presentation.navigation
 
 import androidx.compose.runtime.*
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.ui.Modifier
 import androidx.navigation.NavHostController
+import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.navArgument
+import com.example.data.local.PolicyProgressStore
 import com.example.data.local.ScanRecordEntity
 import com.example.data.repository.IntelligenceRepository
 import com.example.data.repository.ScanRepository
 import com.example.domain.classifier.BanknoteClassifier
 import com.example.domain.model.ClassificationResult
 import com.example.domain.ocr.BanknoteSerialOcr
+import com.example.domain.storage.deleteScanPhoto
 import com.example.presentation.screens.alerts.AlertsScreen
 import com.example.presentation.screens.analytics.IntelligenceScreen
 import com.example.presentation.screens.history.ScanHistoryScreen
 import com.example.presentation.screens.home.HomeScreen
 import com.example.presentation.screens.manual.ManualGuideScreen
 import com.example.presentation.screens.map.FraudMapScreen
+import com.example.presentation.screens.policy.PolicyCenterScreen
+import com.example.presentation.screens.policy.PolicyCenterTab
 import com.example.presentation.screens.report.IncidentReportScreen
 import com.example.presentation.screens.result.InspectionResultScreen
 import com.example.presentation.screens.scanner.ScannerScreen
 import com.example.presentation.screens.splash.SplashScreen
 import kotlinx.coroutines.launch
 
+/**
+ * Composable navigation host managing app routing across screens.
+ */
 @Composable
 fun AppNavHost(
     navController: NavHostController,
     scanRepo: ScanRepository,
     intelRepo: IntelligenceRepository,
+    policyProgressStore: PolicyProgressStore,
     classifier: BanknoteClassifier,
     serialOcr: BanknoteSerialOcr
 ) {
     val coroutineScope = rememberCoroutineScope()
     val scans by scanRepo.allScans.collectAsState(initial = emptyList())
-    val totalCount by scanRepo.totalCount.collectAsState(initial = 34)
-    val genuineCount by scanRepo.genuineCount.collectAsState(initial = 32)
-    val counterfeitCount by scanRepo.counterfeitCount.collectAsState(initial = 2)
+    val totalCount by scanRepo.totalCount.collectAsState(initial = 0)
+    val genuineCount by scanRepo.genuineCount.collectAsState(initial = 0)
+    val counterfeitCount by scanRepo.counterfeitCount.collectAsState(initial = 0)
 
     var currentInspectionResult by remember {
         mutableStateOf<ClassificationResult?>(null)
@@ -46,8 +59,16 @@ fun AppNavHost(
     ) {
         composable(Routes.SPLASH) {
             SplashScreen(
-                onLaunchScanner = { navController.navigate(Routes.SCANNER) },
-                onEnterDashboard = { navController.navigate(Routes.HOME) }
+                onLaunchScanner = {
+                    navController.navigate(Routes.SCANNER) {
+                        popUpTo(Routes.SPLASH) { inclusive = true }
+                    }
+                },
+                onEnterDashboard = {
+                    navController.navigate(Routes.HOME) {
+                        popUpTo(Routes.SPLASH) { inclusive = true }
+                    }
+                }
             )
         }
 
@@ -64,6 +85,9 @@ fun AppNavHost(
                 onNavigateToAlerts = { navController.navigate(Routes.ALERTS) },
                 onNavigateToIntel = { navController.navigate(Routes.INTELLIGENCE) },
                 onNavigateToHistory = { navController.navigate(Routes.HISTORY) },
+                onNavigateToPolicyCenter = { tab ->
+                    navController.navigate(Routes.policyCenterRoute(tab.name))
+                },
                 onScanDetailClick = { scan ->
                     currentInspectionResult = ClassificationResult(
                         label = if (scan.isGenuine) "genuine_${scan.denomination}_etb" else "counterfeit_${scan.denomination}_etb",
@@ -72,7 +96,8 @@ fun AppNavHost(
                         confidence = scan.confidence,
                         serialNumber = scan.serialNumber,
                         timestamp = scan.timestamp,
-                        defects = if (scan.defectsSummary.isNotBlank()) listOf(scan.defectsSummary) else emptyList()
+                        defects = if (scan.defectsSummary.isNotBlank()) listOf(scan.defectsSummary) else emptyList(),
+                        imagePath = scan.imageUri
                     )
                     navController.navigate(Routes.RESULT)
                 }
@@ -105,39 +130,85 @@ fun AppNavHost(
                                 serialNumber = result.serialNumber,
                                 timestamp = result.timestamp,
                                 locationName = result.locationName,
-                                defectsSummary = result.defects.joinToString(" • ")
+                                defectsSummary = result.defects.joinToString(" • "),
+                                imageUri = result.imagePath
                             )
                         )
                     }
                     navController.navigate(Routes.RESULT)
+                },
+                onBatchScanSaved = { result ->
+                    coroutineScope.launch {
+                        scanRepo.saveScan(
+                            ScanRecordEntity(
+                                denomination = result.denomination,
+                                isGenuine = result.isGenuine,
+                                confidence = result.confidence,
+                                serialNumber = result.serialNumber,
+                                timestamp = result.timestamp,
+                                locationName = result.locationName,
+                                defectsSummary = result.defects.joinToString(" • "),
+                                imageUri = result.imagePath
+                            )
+                        )
+                    }
                 }
             )
         }
 
         composable(Routes.RESULT) {
-            val result = currentInspectionResult ?: ClassificationResult(
-                label = "genuine_200_etb",
-                isGenuine = true,
-                denomination = 200,
-                confidence = 0.987f,
-                serialNumber = "FJ 0302758"
-            )
-            InspectionResultScreen(
-                result = result,
-                onScanNext = {
-                    navController.navigate(Routes.SCANNER) {
-                        popUpTo(Routes.HOME)
-                    }
-                },
-                onBroadcastHeatmap = { navController.navigate(Routes.FRAUD_MAP) },
-                onBackClick = { navController.popBackStack() }
-            )
+            val result = currentInspectionResult
+            if (result == null) {
+                LaunchedEffect(Unit) {
+                    navController.popBackStack()
+                }
+                Box(modifier = Modifier.fillMaxSize())
+            } else {
+                InspectionResultScreen(
+                    result = result,
+                    onScanNext = {
+                        navController.navigate(Routes.SCANNER) {
+                            popUpTo(Routes.HOME)
+                        }
+                    },
+                    onBroadcastHeatmap = { navController.navigate(Routes.FRAUD_MAP) },
+                    onReportThisNote = { navController.navigate(Routes.REPORT) },
+                    onOpenPolicyCenter = {
+                        navController.navigate(Routes.policyCenterRoute(PolicyCenterTab.POLICY.name))
+                    },
+                    onBackClick = { navController.popBackStack() }
+                )
+            }
         }
 
         composable(Routes.MANUAL_GUIDE) {
             ManualGuideScreen(
                 onBackClick = { navController.popBackStack() },
-                onReportIncident = { navController.navigate(Routes.REPORT) }
+                onReportIncident = { navController.navigate(Routes.REPORT) },
+                onOpenPolicyCenter = {
+                    navController.navigate(Routes.policyCenterRoute(PolicyCenterTab.LEARN.name))
+                }
+            )
+        }
+
+        composable(
+            route = Routes.POLICY_CENTER_WITH_TAB,
+            arguments = listOf(
+                navArgument("tab") {
+                    type = NavType.StringType
+                    defaultValue = PolicyCenterTab.LEARN.name
+                }
+            )
+        ) { backStackEntry ->
+            val tabArg = backStackEntry.arguments?.getString("tab") ?: PolicyCenterTab.LEARN.name
+            val initialTab = runCatching { PolicyCenterTab.valueOf(tabArg) }.getOrDefault(PolicyCenterTab.LEARN)
+            PolicyCenterScreen(
+                progressStore = policyProgressStore,
+                initialTab = initialTab,
+                onBackClick = { navController.popBackStack() },
+                onOpenManualGuide = { navController.navigate(Routes.MANUAL_GUIDE) },
+                onNavigateToReport = { navController.navigate(Routes.REPORT) },
+                onOpenScanner = { navController.navigate(Routes.SCANNER) }
             )
         }
 
@@ -154,8 +225,9 @@ fun AppNavHost(
 
         composable(Routes.REPORT) {
             IncidentReportScreen(
-                initialSerial = currentInspectionResult?.serialNumber ?: "BD1029384",
+                initialSerial = currentInspectionResult?.serialNumber ?: "",
                 initialDenom = currentInspectionResult?.denomination ?: 200,
+                scanResult = currentInspectionResult,
                 onSubmitReport = { report ->
                     scanRepo.reportIncident(report)
                 },
@@ -189,7 +261,9 @@ fun AppNavHost(
                 scans = scans,
                 onDeleteScan = { id ->
                     coroutineScope.launch {
+                        val scanToDelete = scanRepo.getScanById(id)
                         scanRepo.deleteScan(id)
+                        scanToDelete?.let { deleteScanPhoto(it.imageUri) }
                     }
                 },
                 onBackClick = { navController.popBackStack() }

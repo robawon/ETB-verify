@@ -35,21 +35,45 @@ class BanknoteClassifier(private val context: Context) {
      * Initializes the TFLite interpreter by loading the model file from assets.
      */
     private fun initInterpreter() {
-        try {
-            val assetFileDescriptor = context.assets.openFd(modelFileName)
-            val inputStream = FileInputStream(assetFileDescriptor.fileDescriptor)
-            val fileChannel = inputStream.channel
-            val startOffset = assetFileDescriptor.startOffset
-            val declaredLength = assetFileDescriptor.declaredLength
-            val modelBuffer = fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength)
+        val assetPath = findModelAssetPath()
+        if (assetPath == null) {
+            Log.i(TAG, "TFLite model ($modelFileName) not bundled in assets; model unavailable")
+            return
+        }
 
-            val options = Interpreter.Options().apply {
-                setNumThreads(4)
+        try {
+            context.assets.openFd(assetPath).use { assetFileDescriptor ->
+                FileInputStream(assetFileDescriptor.fileDescriptor).use { inputStream ->
+                    val fileChannel = inputStream.channel
+                    val startOffset = assetFileDescriptor.startOffset
+                    val declaredLength = assetFileDescriptor.declaredLength
+                    val modelBuffer = fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength)
+
+                    val options = Interpreter.Options().apply {
+                        setNumThreads(4)
+                    }
+                    interpreter = Interpreter(modelBuffer, options)
+                    Log.i(TAG, "DenseNet121 TFLite Model loaded successfully from assets: $assetPath")
+                }
             }
-            interpreter = Interpreter(modelBuffer, options)
-            Log.i(TAG, "DenseNet121 TFLite Model loaded successfully from assets: $modelFileName")
         } catch (e: Exception) {
-            Log.e(TAG, "Could not initialize TFLite model from assets", e)
+            Log.w(TAG, "Could not initialize TFLite model from assets", e)
+        }
+    }
+
+    private fun findModelAssetPath(): String? {
+        return try {
+            val rootAssets = context.assets.list("").orEmpty()
+            if (modelFileName in rootAssets) {
+                return modelFileName
+            }
+            val modelDirAssets = context.assets.list("models").orEmpty()
+            if (modelFileName in modelDirAssets) {
+                return "models/$modelFileName"
+            }
+            null
+        } catch (_: Exception) {
+            null
         }
     }
 
@@ -142,7 +166,6 @@ class BanknoteClassifier(private val context: Context) {
                 confidence = maxProb,
                 serialNumber = "",
                 defects = defects,
-                verifiedSecurityFeaturesCount = if (isGenuine) 8 else 2,
                 rawLabel = predictedLabel,
                 allProbabilities = probMap,
                 isUncertain = false,
@@ -194,7 +217,6 @@ class BanknoteClassifier(private val context: Context) {
             confidence = confidence,
             serialNumber = "",
             defects = emptyList(),
-            verifiedSecurityFeaturesCount = 0,
             rawLabel = "uncertain",
             allProbabilities = probabilities,
             isUncertain = true,

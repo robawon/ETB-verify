@@ -7,9 +7,11 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.lifecycleScope
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
 import androidx.navigation.compose.rememberNavController
 import com.example.data.local.AppDatabase
 import com.example.data.repository.IntelligenceRepository
@@ -20,12 +22,8 @@ import com.example.presentation.localization.LocalAppLanguage
 import com.example.presentation.localization.LocalizationManager
 import com.example.presentation.navigation.AppNavHost
 import com.example.ui.theme.ETBVerifyTheme
-import com.tomtom.sdk.common.configuration.buildSdkConfiguration
-import com.tomtom.sdk.init.TomTomSdk
-import com.tomtom.sdk.telemetry.UserConsent
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import android.util.Log
+import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.ThemeManager
 
 class MainActivity : ComponentActivity() {
 
@@ -39,42 +37,33 @@ class MainActivity : ComponentActivity() {
         val database = AppDatabase.getInstance(applicationContext)
         val scanRepository = ScanRepository(database.scanDao(), database.incidentDao())
         val intelligenceRepository = IntelligenceRepository()
+        val policyProgressStore = com.example.data.local.PolicyProgressStore(applicationContext)
         classifier = BanknoteClassifier(applicationContext)
         serialOcr = BanknoteSerialOcr()
 
-        // Start the TomTom SDK once, off the main thread
-        lifecycleScope.launch(Dispatchers.Default) {
-            try {
-                if (!TomTomSdk.isInitialized) {
-                    val sdkConfiguration = buildSdkConfiguration(
-                        context = application,
-                        apiKey = BuildConfig.TOMTOM_API_KEY,
-                        telemetryUserConsent = { UserConsent.TelemetryOff },
-                    )
-                    TomTomSdk.initialize(
-                        context = application,
-                        sdkConfiguration = sdkConfiguration,
-                    )
-                }
-                Log.d(
-                    "TomTomCheck",
-                    "TomTom initialized = ${TomTomSdk.isInitialized}, key length = ${BuildConfig.TOMTOM_API_KEY.length}"
-                )            } catch (e: Exception) {
-                Log.e("TomTomCheck", "TomTom init failed", e)
-            }
-        }
-
         setContent {
             val localizationManager = remember { LocalizationManager() }
+            val themeManager = remember { ThemeManager(applicationContext) }
             val navController = rememberNavController()
+            val view = LocalView.current
 
-            CompositionLocalProvider(LocalAppLanguage provides localizationManager) {
-                ETBVerifyTheme {
+            SideEffect {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !themeManager.isDark
+                controller.isAppearanceLightNavigationBars = !themeManager.isDark
+            }
+
+            CompositionLocalProvider(
+                LocalAppLanguage provides localizationManager,
+                LocalAppTheme provides themeManager
+            ) {
+                ETBVerifyTheme(darkTheme = themeManager.isDark) {
                     Surface(modifier = Modifier.fillMaxSize()) {
                         AppNavHost(
                             navController = navController,
                             scanRepo = scanRepository,
                             intelRepo = intelligenceRepository,
+                            policyProgressStore = policyProgressStore,
                             classifier = classifier,
                             serialOcr = serialOcr
                         )
@@ -87,5 +76,6 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         classifier.close()
+        serialOcr.close()
     }
 }

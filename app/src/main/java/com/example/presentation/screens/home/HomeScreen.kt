@@ -1,6 +1,8 @@
 package com.example.presentation.screens.home
 
-import androidx.compose.foundation.Image
+import android.app.Activity
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -11,28 +13,72 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.outlined.MenuBook
+import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.R
+import androidx.core.view.WindowCompat
+import coil.compose.AsyncImage
 import com.example.data.local.ScanRecordEntity
 import com.example.presentation.components.BottomShieldNavigation
-import com.example.presentation.components.StatusBadge
-import com.example.presentation.components.TopShieldBar
+import com.example.presentation.components.BrandLogo
+import com.example.presentation.components.GlowingAppBackground
+import com.example.presentation.localization.Loc
 import com.example.presentation.localization.LocalAppLanguage
+import com.example.presentation.screens.policy.PolicyCenterTab
 import com.example.ui.theme.*
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
+private data class CompactAlertPill(
+    val placeEn: String,
+    val placeAm: String,
+    val detail: String,
+    val isHigh: Boolean
+)
+
+private val homeAlertPills = listOf(
+    // [AM-REVIEW]
+    CompactAlertPill("Adama", "አዳማ", "200 ETB · 2h", isHigh = true),
+    CompactAlertPill("Merkato", "መርካቶ", "200 ETB · 5h", isHigh = true),
+    CompactAlertPill("Hawassa", "ሀዋሳ", "100 ETB · 1d", isHigh = false)
+)
+
+/**
+ * High-contrast signature Home screen inspired by the attached reference:
+ * - Vibrant lime rounded top header sheet with top bar, inner light-lime summary/action card,
+ *   4 dark icon tiles (Scan · Guide · Report · History), and a sculpted chevron notch.
+ * - Deep obsidian-olive lower canvas (or crisp warm paper in Light mode) with:
+ *   • Horizontal Alerts pill strip (+ dashed quick scan tile)
+ *   • Transaction-style Recent Checks list
+ *   • Compact Learn & Policy row
+ * - Curved bright-lime bottom navigation bar with dark raised Scan orb.
+ */
 @Composable
 fun HomeScreen(
     scans: List<ScanRecordEntity>,
@@ -46,714 +92,797 @@ fun HomeScreen(
     onNavigateToAlerts: () -> Unit,
     onNavigateToIntel: () -> Unit,
     onNavigateToHistory: () -> Unit,
+    onNavigateToPolicyCenter: (PolicyCenterTab) -> Unit,
     onScanDetailClick: (ScanRecordEntity) -> Unit
 ) {
     val langManager = LocalAppLanguage.current
+    val themeManager = LocalAppTheme.current
     val isAm = langManager.isAmharic()
-    var searchQuery by remember { mutableStateOf("") }
+    val colors = ETBTheme.colors
+    val haptics = LocalHapticFeedback.current
+    val view = LocalView.current
 
-    Scaffold(
-        topBar = {
-            TopShieldBar(
-                title = if (isAm) "የኢትዮጵያ ብር ማረጋገጫ" else "ETB verify",
-                subtitle = if (isAm) "ብሔራዊ የገንዘብ ጥበቃ ስርዓት" else "National Currency Verification"
-            )
-        },
-        bottomBar = {
-            BottomShieldNavigation(
-                currentRoute = "home",
-                onNavigate = { route ->
-                    when (route) {
-                        "scanner" -> onNavigateToScan()
-                        "fraud_map" -> onNavigateToMap()
-                        "alerts" -> onNavigateToAlerts()
-                        "intelligence" -> onNavigateToIntel()
+    // Status bar icons stay dark over the bright lime top header sheet
+    SideEffect {
+        val window = (view.context as? Activity)?.window ?: return@SideEffect
+        WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = true
+    }
+    DisposableEffect(themeManager.isDark) {
+        onDispose {
+            val window = (view.context as? Activity)?.window ?: return@onDispose
+            WindowCompat.getInsetsController(window, view).isAppearanceLightStatusBars = !themeManager.isDark
+        }
+    }
+
+    val genuineRatioPct = if (totalCount > 0) ((genuineCount.toFloat() / totalCount) * 100).toInt() else 100
+    val lowerCardBg = if (colors.isDark) Color(0xFF171C11) else colors.card
+    val lowerCardBorder = if (colors.isDark) Color(0xFF2E3620) else colors.border
+    val onLimeMuted = Color(0xFF363C10)
+
+    GlowingAppBackground {
+        Scaffold(
+            bottomBar = {
+                BottomShieldNavigation(
+                    currentRoute = "home",
+                    onNavigate = { route ->
+                        when (route) {
+                            "scanner" -> onNavigateToScan()
+                            "fraud_map" -> onNavigateToMap()
+                            "alerts" -> onNavigateToAlerts()
+                            "intelligence" -> onNavigateToIntel()
+                        }
+                    }
+                )
+            },
+            containerColor = Color.Transparent
+        ) { paddingValues ->
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(bottom = paddingValues.calculateBottomPadding())
+                    .testTag("home_screen_content"),
+                contentPadding = PaddingValues(bottom = 20.dp)
+            ) {
+                // 1) Vibrant Lime Rounded Top Header Sheet with sculpted chevron notch
+                item {
+                    Box(modifier = Modifier.fillMaxWidth()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 14.dp)
+                                .clip(RoundedCornerShape(bottomStart = 32.dp, bottomEnd = 32.dp))
+                                .background(
+                                    brush = Brush.verticalGradient(
+                                        colors = listOf(BrandLime, Color(0xFFD2DF14))
+                                    )
+                                )
+                                .statusBarsPadding()
+                                .padding(horizontal = 16.dp, vertical = 14.dp)
+                        ) {
+                            // Top Identity Row inside the lime sheet
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                BrandLogo(size = 40.dp)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = Loc.appTitle(isAm),
+                                        style = MaterialTheme.typography.titleMedium.copy(
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 17.sp,
+                                            letterSpacing = (-0.2).sp
+                                        ),
+                                        color = BrandInk,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = Loc.tagline(isAm),
+                                        style = MaterialTheme.typography.bodySmall.copy(
+                                            fontSize = 12.sp
+                                        ),
+                                        color = onLimeMuted,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                // Dark rounded-square Theme toggle button
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = BrandInk,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            themeManager.toggleTheme()
+                                        }
+                                        .testTag("theme_toggle_button")
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = if (themeManager.isDark) Icons.Outlined.LightMode else Icons.Outlined.DarkMode,
+                                            contentDescription = if (themeManager.isDark) "Switch to light theme" else "Switch to dark theme",
+                                            tint = BrandLime,
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(8.dp))
+
+                                // Dark rounded-square Language toggle button
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = BrandInk,
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .height(40.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                            langManager.toggleLanguage()
+                                        }
+                                        .testTag("language_toggle_button")
+                                ) {
+                                    Box(
+                                        modifier = Modifier.padding(horizontal = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = if (isAm) "EN" else "አማርኛ",
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontFamily = if (isAm) PlusJakartaSans else NotoSansEthiopic
+                                            ),
+                                            color = BrandWhite,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(16.dp))
+
+                            // Crisp light-lime summary card with solid 1dp edge
+                            Surface(
+                                shape = RoundedCornerShape(24.dp),
+                                color = Color(0xFFF0FA68),
+                                border = BorderStroke(1.dp, Color(0xFFC4D110)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 18.dp, vertical = 18.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(
+                                            text = Loc.yourChecks(isAm),
+                                            style = MaterialTheme.typography.bodyMedium.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp
+                                            ),
+                                            color = onLimeMuted
+                                        )
+                                        Icon(
+                                            imageVector = Icons.Outlined.MoreHoriz,
+                                            contentDescription = Loc.scanHistory(isAm),
+                                            tint = onLimeMuted,
+                                            modifier = Modifier
+                                                .minimumInteractiveComponentSize()
+                                                .clickable { onNavigateToHistory() }
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(2.dp))
+
+                                    // Headline count + small pill badge (matches "$23,590.73" + pill)
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                    ) {
+                                        Text(
+                                            // [AM-REVIEW]
+                                            text = if (isAm) "$totalCount ፍተሻዎች" else "$totalCount Checked",
+                                            style = MaterialTheme.typography.displayLarge.copy(
+                                                fontSize = 34.sp,
+                                                lineHeight = 40.sp,
+                                                letterSpacing = (-1.0).sp
+                                            ).tabular(),
+                                            color = BrandInk
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(28.dp)
+                                                .clip(CircleShape)
+                                                .background(Color(0xFFD5E219))
+                                                .clickable { onNavigateToScan() },
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.DocumentScanner,
+                                                contentDescription = Loc.checkBanknote(isAm),
+                                                tint = BrandInk,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(8.dp))
+
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        // Green genuine rate pill (matches ↑ 24% pill)
+                                        Surface(
+                                            shape = AppRadius.pillShape,
+                                            color = GenuineGreen
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = if (totalCount > 0) "↑ $genuineRatioPct%" else "100 / 200",
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = FontWeight.Bold,
+                                                        fontSize = 11.sp
+                                                    ).tabular(),
+                                                    color = BrandWhite
+                                                )
+                                            }
+                                        }
+                                        Text(
+                                            // [AM-REVIEW]
+                                            text = if (isAm) {
+                                                "ትክክለኛ $genuineCount · ሀሰተኛ $counterfeitCount"
+                                            } else {
+                                                "$genuineCount Genuine · $counterfeitCount Suspect"
+                                            },
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontSize = 12.sp,
+                                                fontWeight = FontWeight.Medium
+                                            ).tabular(),
+                                            color = onLimeMuted,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(20.dp))
+
+                                    // 4 dark rounded-square action buttons (matches Send · Request · Payment · Withdraw)
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        LimeSheetActionButton(
+                                            icon = Icons.Outlined.DocumentScanner,
+                                            label = Loc.navScan(isAm),
+                                            onClick = onNavigateToScan,
+                                            modifier = Modifier.weight(1f).testTag("hero_scan_button")
+                                        )
+                                        LimeSheetActionButton(
+                                            icon = Icons.AutoMirrored.Outlined.MenuBook,
+                                            label = if (isAm) "መመሪያ" else "Guide", // [AM-REVIEW]
+                                            onClick = onNavigateToGuide,
+                                            modifier = Modifier.weight(1f).testTag("quick_action_guide")
+                                        )
+                                        LimeSheetActionButton(
+                                            icon = Icons.Outlined.ReportProblem,
+                                            label = if (isAm) "ሪፖርት" else "Report", // [AM-REVIEW]
+                                            onClick = onNavigateToReport,
+                                            modifier = Modifier.weight(1f).testTag("quick_action_report")
+                                        )
+                                        LimeSheetActionButton(
+                                            icon = Icons.Outlined.History,
+                                            label = if (isAm) "ታሪክ" else "History", // [AM-REVIEW]
+                                            onClick = onNavigateToHistory,
+                                            modifier = Modifier.weight(1f).testTag("quick_action_history")
+                                        )
+                                    }
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.height(6.dp))
+                        }
+
+                        // Sculpted downward chevron notch at bottom center of lime header sheet
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .size(width = 64.dp, height = 22.dp)
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onNavigateToPolicyCenter(PolicyCenterTab.LEARN)
+                                },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Canvas(modifier = Modifier.fillMaxSize()) {
+                                val w = size.width
+                                val h = size.height
+                                val p = Path().apply {
+                                    moveTo(0f, 0f)
+                                    cubicTo(w * 0.25f, 0f, w * 0.28f, h, w * 0.5f, h)
+                                    cubicTo(w * 0.72f, h, w * 0.75f, 0f, w, 0f)
+                                    close()
+                                }
+                                drawPath(p, color = Color(0xFFD2DF14))
+                            }
+                            Icon(
+                                imageVector = Icons.Outlined.KeyboardArrowDown,
+                                contentDescription = Loc.learnAndPolicy(isAm),
+                                tint = BrandInk,
+                                modifier = Modifier
+                                    .offset(y = (-2).dp)
+                                    .size(16.dp)
+                            )
+                        }
                     }
                 }
-            )
-        },
-        containerColor = MaterialTheme.colorScheme.surface
-    ) { paddingValues ->
-        LazyColumn(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(paddingValues)
-                .testTag("home_screen_content"),
-            contentPadding = PaddingValues(16.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            // Header title block
-            item {
-                Column {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            Icons.Default.VerifiedUser,
-                            contentDescription = null,
-                            tint = EthioGreen,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = if (isAm) "ብሔራዊ የህዝብ ገንዘብ ጥበቃ" else "NATIONAL PUBLIC CURRENCY SHIELD",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = EthioGreen
+
+                // 2) Horizontal Alerts Strip (matches "Favourite Contacts")
+                item {
+                    Spacer(modifier = Modifier.height(14.dp))
+                    SectionHeaderRow(
+                        title = Loc.navAlerts(isAm),
+                        actionText = Loc.viewAll(isAm),
+                        onActionClick = onNavigateToAlerts
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.testTag("compact_alert_strip")
+                    ) {
+                        // Dashed "+" quick scan button
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .minimumInteractiveComponentSize()
+                                    .size(width = 56.dp, height = 60.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onNavigateToReport()
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Canvas(modifier = Modifier.fillMaxSize()) {
+                                    drawRoundRect(
+                                        color = if (colors.isDark) Color(0xFF434F2C) else colors.border,
+                                        style = Stroke(
+                                            width = 1.5.dp.toPx(),
+                                            pathEffect = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+                                        ),
+                                        cornerRadius = CornerRadius(16.dp.toPx())
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.Add,
+                                    contentDescription = Loc.reportAFake(isAm),
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+
+                        items(homeAlertPills) { pill ->
+                            val badgeFg = if (pill.isHigh) colors.suspectFg else colors.amberFg
+                            val badgeBg = if (pill.isHigh) colors.suspectBg else colors.amberBg
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = lowerCardBg,
+                                border = BorderStroke(1.dp, lowerCardBorder),
+                                modifier = Modifier
+                                    .height(60.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        onNavigateToAlerts()
+                                    }
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(34.dp)
+                                            .clip(CircleShape)
+                                            .background(badgeBg),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.WarningAmber,
+                                            contentDescription = null,
+                                            tint = badgeFg,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                    Column {
+                                        Text(
+                                            text = if (isAm) pill.placeAm else pill.placeEn,
+                                            style = MaterialTheme.typography.titleSmall.copy(
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp
+                                            ),
+                                            color = colors.textPrimary,
+                                            maxLines = 1
+                                        )
+                                        Text(
+                                            text = pill.detail,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontSize = 11.sp
+                                            ).tabular(),
+                                            color = colors.textSecondary,
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 3) Recent Checks section (matches "Transactions")
+                item {
+                    Spacer(modifier = Modifier.height(22.dp))
+                    SectionHeaderRow(
+                        // [AM-REVIEW]
+                        title = if (isAm) "የቅርብ ጊዜ ፍተሻዎች" else "Recent Checks",
+                        actionText = Loc.viewAll(isAm),
+                        onActionClick = onNavigateToHistory
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        // [AM-REVIEW]
+                        text = if (isAm) "ዛሬ" else "Today",
+                        style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
+                        color = colors.textSecondary,
+                        modifier = Modifier.padding(horizontal = 16.dp)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                if (scans.isEmpty()) {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = lowerCardBg,
+                            border = BorderStroke(1.dp, lowerCardBorder),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                                .clickable {
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onNavigateToScan()
+                                }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (colors.isDark) Color(0xFF212915) else colors.cardSubtle),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DocumentScanner,
+                                        contentDescription = null,
+                                        tint = if (colors.isDark) BrandLime else BrandInk,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        // [AM-REVIEW]
+                                        text = if (isAm) "እስካሁን የተፈተሸ ብር የለም" else "No checks yet",
+                                        style = MaterialTheme.typography.titleSmall.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 15.sp
+                                        ),
+                                        color = colors.textPrimary
+                                    )
+                                    Text(
+                                        // [AM-REVIEW]
+                                        text = if (isAm) "የመጀመሪያውን 100 ወይም 200 ብር ይፈትሹ" else "Tap to scan your first 100 or 200 ETB note",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.textSecondary
+                                    )
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    items(scans.take(4), key = { it.id }) { scan ->
+                        TransactionStyleScanRow(
+                            scan = scan,
+                            isAm = isAm,
+                            onClick = { onScanDetailClick(scan) }
                         )
                     }
-                    Text(
-                        text = if (isAm) "የህዝብ ብር ማረጋገጫ ስካነር" else "ETB verify Public Scanner",
-                        style = MaterialTheme.typography.headlineSmall.copy(fontWeight = FontWeight.Bold)
-                    )
-                    Text(
-                        text = if (isAm) "ፈጣን የብር ማረጋገጫ • መለያ አያስፈልግም" else "Instant AI Banknote Authentication • No Account Required",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                }
 
-                    Spacer(modifier = Modifier.height(10.dp))
-
+                // 4) Compact Learn & Policy row
+                item {
+                    Spacer(modifier = Modifier.height(14.dp))
                     Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = SurfaceContainerLow,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, OutlineVariantLight)
+                        shape = RoundedCornerShape(18.dp),
+                        color = lowerCardBg,
+                        border = BorderStroke(1.dp, lowerCardBorder),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onNavigateToPolicyCenter(PolicyCenterTab.LEARN)
+                            }
+                            .testTag("home_learn_policy_card")
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Bolt, contentDescription = null, tint = EthioGreen, modifier = Modifier.size(16.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(
-                                text = if (isAm) "ነፃ የህዝብ አገልግሎት • ለሁሉም ዜጎችና ነጋዴዎች ክፍት" else "Free Public Service • Open for all citizens & merchants",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Search Bar
-            item {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            if (isAm) "ሪፖርቶችን፣ ተከታታይ ቁጥሮችን ይፈልጉ..." else "Search reports, serial numbers, security...",
-                            fontSize = 13.sp
-                        )
-                    },
-                    leadingIcon = {
-                        Icon(Icons.Default.Search, contentDescription = "Search", tint = MaterialTheme.colorScheme.outline)
-                    },
-                    trailingIcon = {
-                        Icon(Icons.Default.Mic, contentDescription = "Voice Search", tint = MaterialTheme.colorScheme.outline)
-                    },
-                    shape = RoundedCornerShape(14.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = SurfaceContainerLowest,
-                        unfocusedContainerColor = SurfaceContainerLowest,
-                        focusedBorderColor = EthioGreen,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.surfaceContainerHighest
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .testTag("search_bar")
-                )
-            }
-
-            // Critical Alert Card
-            item {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = Color(0xFFFFEEEE),
-                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFFFCDD2)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onNavigateToAlerts() }
-                        .testTag("critical_alert_card")
-                ) {
-                    Column(modifier = Modifier.padding(14.dp)) {
-                        Row(verticalAlignment = Alignment.Top) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(EthioRed),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.Warning, contentDescription = null, tint = Color.White, modifier = Modifier.size(20.dp))
-                            }
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (isAm) "አስቸኳይ ማስጠንቀቂያ • መርካቶ ቀጠና" else "CRITICAL ALERT • Merkato Zone",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = EthioRed
-                                )
-                                Text(
-                                    text = if (isAm) "የተጭበረበረ 200 ብር በስርጭት ላይ ይገኛል" else "Counterfeit 200 ETB In Circulation",
-                                    fontSize = 14.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = if (isAm) "3 ተመሳሳይ የተጭበረበሩ ተከታታይ ቁጥሮች በመርካቶ ተገኝተዋል" else "3 forged serial series flagged near Merkato, Addis Ababa within the last hour.",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Icon(Icons.Default.ChevronRight, contentDescription = null, tint = EthioRed)
-                        }
-
-                        Spacer(modifier = Modifier.height(10.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (isAm) "ከ34 ደቂቃ በፊት የተመዘገበ" else "Flagged 34m ago",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = if (isAm) "ምልክቶችን ይመርምሩ >" else "Review Signatures >",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = EthioRed
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Big Green Verification Action Card
-            item {
-                Text(
-                    text = if (isAm) "የማረጋገጫ እርምጃዎች" else "Verification Actions",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                )
-
-                Spacer(modifier = Modifier.height(8.dp))
-
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(
-                            Brush.linearGradient(
-                                colors = listOf(Color(0xFF006D23), Color(0xFF078930), Color(0xFF005018))
-                            )
-                        )
-                        .clickable { onNavigateToScan() }
-                        .padding(18.dp)
-                        .testTag("snap_scan_card")
-                ) {
-                    Column {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                                .padding(horizontal = 14.dp, vertical = 14.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(44.dp)
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(Color(0x33FFFFFF)),
+                                    .background(if (colors.isDark) Color(0xFF212915) else BrandLime.copy(alpha = 0.35f)),
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
-                                    Icons.Default.CameraAlt,
-                                    contentDescription = null,
-                                    tint = Color.White,
-                                    modifier = Modifier.size(24.dp)
+                                    imageVector = Icons.Outlined.School,
+                                    contentDescription = Loc.learnAndPolicy(isAm),
+                                    tint = if (colors.isDark) BrandLime else BrandInk,
+                                    modifier = Modifier.size(21.dp)
                                 )
                             }
-
-                            Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color(0x33FFFFFF)
-                            ) {
-                                Row(
-                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    Icon(Icons.Default.FlashOn, contentDescription = null, tint = Color(0xFFFEDF10), modifier = Modifier.size(13.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text("Instant Flash Scan", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                                }
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.height(14.dp))
-
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = if (isAm) "ፎቶ አንስተው በብርሃን ይመርምሩ" else "Snap & Scan with Flashlight",
-                                color = Color.White,
-                                fontSize = 17.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                            Icon(Icons.Default.ArrowForward, contentDescription = null, tint = Color.White)
-                        }
-
-                        Spacer(modifier = Modifier.height(6.dp))
-
-                        Text(
-                            text = if (isAm)
-                                "የ 100 እና 200 ብር ኖቶችን ፈጣን በሆነ የካሜራ AI ያረጋግጡ። በማንኛውም የብርሃን ሁኔታ ይሰራል።"
-                            else
-                                "Instant camera verification for 50, 100 & 200 ETB banknotes. Hold note steady in any lighting condition.",
-                            color = Color(0xFFE0F2E9),
-                            fontSize = 12.sp,
-                            lineHeight = 16.sp
-                        )
-                    }
-                }
-            }
-
-            // Split Action Cards (Report Incident & Fraud Map)
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = SurfaceContainerLowest,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainerHighest),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { onNavigateToReport() }
-                            .testTag("report_incident_button")
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFFFFEBEE)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.ReportProblem, contentDescription = null, tint = EthioRed, modifier = Modifier.size(20.dp))
-                            }
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = if (isAm) "ሪፖርት አድርግ" else "Report Incident",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
-                            Text(
-                                text = if (isAm) "የተጠረጠረ ብር ከቦታው ጋር" else "Submit forged note with real-time GPS tag",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-
-                    Surface(
-                        shape = RoundedCornerShape(16.dp),
-                        color = SurfaceContainerLowest,
-                        border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainerHighest),
-                        modifier = Modifier
-                            .weight(1f)
-                            .clickable { onNavigateToMap() }
-                            .testTag("fraud_map_button")
-                    ) {
-                        Column(modifier = Modifier.padding(14.dp)) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(Color(0xFFFFF9C4)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Icon(Icons.Default.LocationOn, contentDescription = null, tint = EthioGold, modifier = Modifier.size(20.dp))
-                            }
-                            Spacer(modifier = Modifier.height(10.dp))
-                            Text(
-                                text = if (isAm) "የማጭበርበር ካርታ" else "Fraud Map",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 14.sp
-                            )
-                            Text(
-                                text = if (isAm) "የቀጥታ አደጋ ቀጠናዎች ራዳር" else "Live Addis Ababa hotspot radar & telemetry",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Audit Archive link banner
-            item {
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = SurfaceContainerLowest,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainerHighest),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onNavigateToHistory() }
-                        .testTag("audit_archive_button")
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(32.dp)
-                                .clip(CircleShape)
-                                .background(Color(0xFFE8EAF6)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.History, contentDescription = null, tint = Color(0xFF3F51B5), modifier = Modifier.size(18.dp))
-                        }
-                        Spacer(modifier = Modifier.width(10.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = if (isAm) "የተመረመሩ ማህደር" else "Audit Archive",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
-                            )
-                            Text(
-                                text = if (isAm) "$totalCount በምስጠራ የተረጋገጡ ፍተሻዎች" else "$totalCount Cryptographically Signed Scans",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Text(
-                            text = if (isAm) "ሁሉንም እይ >" else "View All >",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = EthioGreen
-                        )
-                    }
-                }
-            }
-
-            // Inspection Telemetry Stats
-            item {
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = if (isAm) "የፍተሻ ስታትስቲክስ" else "Inspection Telemetry",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
-                        Text(
-                            text = "Oct 2026 Cycle",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-
-                    Spacer(modifier = Modifier.height(8.dp))
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        // Total
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = SurfaceContainerLowest,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainerHighest),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Text(if (isAm) "ጠቅላላ" else "Scans Total", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                Text(text = "$totalCount", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold)
-                                Text(text = if (isAm) "በዚህ ወር" else "This month", fontSize = 10.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-
-                        // Genuine
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = SurfaceContainerLowest,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainerHighest),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(if (isAm) "ትክክለኛ" else "Genuine", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Box(modifier = Modifier.size(6.dp).clip(CircleShape).background(EthioGreen))
-                                }
-                                Text(text = "$genuineCount", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = EthioGreen)
-                                val pct = if (totalCount > 0) (genuineCount * 100 / totalCount) else 94
-                                Surface(
-                                    color = BadgeAuthenticBg,
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text("$pct%", color = EthioGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp))
-                                }
-                            }
-                        }
-
-                        // Forged
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = SurfaceContainerLowest,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainerHighest),
-                            modifier = Modifier.weight(1f)
-                        ) {
-                            Column(modifier = Modifier.padding(12.dp)) {
-                                Row(verticalAlignment = Alignment.CenterVertically) {
-                                    Text(if (isAm) "የተጭበረበረ" else "Forged", fontSize = 11.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(Icons.Default.Warning, contentDescription = null, tint = EthioRed, modifier = Modifier.size(10.dp))
-                                }
-                                Text(text = "$counterfeitCount", fontSize = 22.sp, fontWeight = FontWeight.ExtraBold, color = EthioRed)
-                                Surface(
-                                    color = BadgeCounterfeitBg,
-                                    shape = RoundedCornerShape(6.dp)
-                                ) {
-                                    Text(
-                                        if (isAm) "የተያዙ" else "Intercepted",
-                                        color = EthioRed,
-                                        fontSize = 10.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp)
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Security Reference Cards (200 ETB & 100 ETB)
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column {
-                        Text(
-                            text = if (isAm) "የጸጥታ ማረጋገጫ መመሪያ" else "Security Reference",
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                        )
-                        Text(
-                            text = if (isAm) "የኢትዮጵያ ብሔራዊ ባንክ መመሪያዎች" else "Official National Bank of Ethiopia specifications",
-                            fontSize = 11.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                    TextButton(onClick = onNavigateToGuide) {
-                        Text(if (isAm) "መመሪያዎች >" else "Library >", color = EthioGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(6.dp))
-
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = SurfaceContainerLowest,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainerHighest),
-                            modifier = Modifier
-                                .width(220.dp)
-                                .clickable { onNavigateToGuide() }
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(110.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.etb_200_front),
-                                        contentDescription = "200 ETB Note",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    Surface(
-                                        color = Color(0xCC000000),
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-                                    ) {
-                                        Text("200 ETB", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                Text("Series 2020 • Ochre", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    "Features color-shifting thread, embossed pigeon tactile marking for visually impaired.",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2
+                                    text = Loc.learnAndPolicy(isAm),
+                                    style = MaterialTheme.typography.titleSmall.copy(
+                                        fontWeight = FontWeight.SemiBold,
+                                        fontSize = 15.sp
+                                    ),
+                                    color = colors.textPrimary
                                 )
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                OutlinedButton(
-                                    onClick = onNavigateToGuide,
-                                    modifier = Modifier.fillMaxWidth().height(36.dp),
-                                    shape = RoundedCornerShape(8.dp),
-                                    contentPadding = PaddingValues(0.dp)
-                                ) {
-                                    Icon(Icons.Default.MenuBook, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(if (isAm) "ምልክቶችን መርምር" else "Inspect Features", fontSize = 11.sp)
-                                }
-                            }
-                        }
-                    }
-
-                    item {
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = SurfaceContainerLowest,
-                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainerHighest),
-                            modifier = Modifier
-                                .width(220.dp)
-                                .clickable { onNavigateToGuide() }
-                        ) {
-                            Column(modifier = Modifier.padding(10.dp)) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(110.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                ) {
-                                    Image(
-                                        painter = painterResource(id = R.drawable.etb_100_front),
-                                        contentDescription = "100 ETB Note",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    Surface(
-                                        color = Color(0xCC000000),
-                                        shape = RoundedCornerShape(8.dp),
-                                        modifier = Modifier.align(Alignment.TopStart).padding(6.dp)
-                                    ) {
-                                        Text("100 ETB", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp))
-                                    }
-                                }
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                Text("Series 2020 • Blue", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                                 Text(
-                                    "Windowed security thread, micro-text 'ETB 100', intaglio castle gate motif.",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                    maxLines = 2
+                                    text = Loc.learnAndPolicySub(isAm),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.textSecondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-
-                                Spacer(modifier = Modifier.height(8.dp))
-
-                                OutlinedButton(
-                                    onClick = onNavigateToGuide,
-                                    modifier = Modifier.fillMaxWidth().height(36.dp),
-                                    shape = RoundedCornerShape(8.dp),
-                                    contentPadding = PaddingValues(0.dp)
-                                ) {
-                                    Icon(Icons.Default.MenuBook, contentDescription = null, modifier = Modifier.size(14.dp))
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Text(if (isAm) "ምልክቶችን መርምር" else "Inspect Features", fontSize = 11.sp)
-                                }
                             }
-                        }
-                    }
-                }
-            }
-
-            // Recent Field Inspections
-            item {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (isAm) "የቅርብ ጊዜ ፍተሻዎች" else "Recent Field Inspections",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                    )
-                    TextButton(onClick = onNavigateToHistory) {
-                        Text(if (isAm) "ሙሉ ማህደር >" else "Audit Log >", color = EthioGreen, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            items(scans.take(4)) { scan ->
-                Surface(
-                    shape = RoundedCornerShape(14.dp),
-                    color = SurfaceContainerLowest,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainerHighest),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clickable { onScanDetailClick(scan) }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(12.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(40.dp)
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (scan.isGenuine) Color(0xFFE3F2FD) else Color(0xFFFFEBEE)),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "${scan.denomination}",
-                                fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp,
-                                color = if (scan.isGenuine) EthioGreen else EthioRed
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                contentDescription = Loc.learnAndPolicy(isAm),
+                                tint = colors.textSecondary,
+                                modifier = Modifier.size(20.dp)
                             )
                         }
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "${scan.denomination} ETB",
-                                    fontWeight = FontWeight.Bold,
-                                    fontSize = 14.sp
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = "#${scan.serialNumber}",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.outline
-                                )
-                            }
-                            Text(
-                                text = "${scan.locationName} • ${if (scan.isGenuine) "High Conf." else "Threat Flag"}",
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-
-                        StatusBadge(
-                            isGenuine = scan.isGenuine,
-                            textOverride = if (scan.isGenuine) "${(scan.confidence * 100).toInt()}% Authentic" else "Flagged Fake"
-                        )
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun LimeSheetActionButton(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val haptics = LocalHapticFeedback.current
+    Column(
+        modifier = modifier
+            .minimumInteractiveComponentSize()
+            .clip(RoundedCornerShape(14.dp))
+            .clickable {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(vertical = 4.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .size(48.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(BrandInk),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = BrandLime,
+                modifier = Modifier.size(22.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 12.sp
+            ),
+            color = BrandInk,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+private fun SectionHeaderRow(
+    title: String,
+    actionText: String,
+    onActionClick: () -> Unit
+) {
+    val colors = ETBTheme.colors
+    val haptics = LocalHapticFeedback.current
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleMedium.copy(
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp
+            ),
+            color = colors.textPrimary
+        )
+        Surface(
+            shape = AppRadius.pillShape,
+            color = Color.Transparent,
+            border = BorderStroke(1.dp, if (colors.isDark) Color(0xFF333B25) else colors.border),
+            modifier = Modifier
+                .minimumInteractiveComponentSize()
+                .height(30.dp)
+                .clip(AppRadius.pillShape)
+                .clickable {
+                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                    onActionClick()
+                }
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = actionText,
+                    style = MaterialTheme.typography.labelSmall.copy(fontSize = 11.sp),
+                    color = colors.textPrimary
+                )
+                Icon(
+                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                    contentDescription = null,
+                    tint = colors.textPrimary,
+                    modifier = Modifier.size(14.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun TransactionStyleScanRow(
+    scan: ScanRecordEntity,
+    isAm: Boolean,
+    onClick: () -> Unit
+) {
+    val colors = ETBTheme.colors
+    val haptics = LocalHapticFeedback.current
+    val timeText = SimpleDateFormat("hh:mm a", Locale.getDefault()).format(Date(scan.timestamp))
+    val iconColor = if (scan.isGenuine) colors.genuineFg else colors.suspectFg
+    val iconBg = if (scan.isGenuine) Color(0xFF1A2414) else Color(0xFF261714)
+
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .minimumInteractiveComponentSize()
+            .clickable {
+                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onClick()
+            }
+            .padding(horizontal = 16.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        val photoFile = remember(scan.imageUri) {
+            if (scan.imageUri.isNotBlank()) File(scan.imageUri).takeIf { it.exists() } else null
+        }
+        if (photoFile != null) {
+            AsyncImage(
+                model = photoFile,
+                contentDescription = "${scan.denomination} ETB scan photo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, colors.border, RoundedCornerShape(12.dp))
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (colors.isDark) iconBg else if (scan.isGenuine) colors.genuineBg else colors.suspectBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (scan.isGenuine) Icons.Outlined.ArrowDownward else Icons.Outlined.WarningAmber,
+                    contentDescription = null,
+                    tint = iconColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                // [AM-REVIEW]
+                text = if (isAm) "${scan.denomination} ብር ኖት" else "${scan.denomination} ETB Note",
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 15.sp
+                ).tabular(),
+                color = colors.textPrimary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = if (scan.serialNumber.isNotBlank()) "Serial: ${scan.serialNumber}" else if (isAm) "ተከታታይ ቁጥር የለም" else "No serial found",
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp).tabular(),
+                color = colors.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(horizontalAlignment = Alignment.End) {
+            Text(
+                text = if (scan.isGenuine) Loc.genuine(isAm) else Loc.suspect(isAm),
+                style = MaterialTheme.typography.titleSmall.copy(
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 14.sp
+                ),
+                color = iconColor
+            )
+            Text(
+                text = timeText,
+                style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp).tabular(),
+                color = colors.textSecondary
+            )
         }
     }
 }
