@@ -76,5 +76,6 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         classifier.close()
+        serialOcr.close()
     }
 }
