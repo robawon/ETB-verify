@@ -1,6 +1,9 @@
 package com.example.presentation.localization
 
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 
 enum class AppLanguage(val code: String, val label: String) {
@@ -24,132 +27,80 @@ class LocalizationManager(initialLanguage: AppLanguage = AppLanguage.ENGLISH) {
 
 val LocalAppLanguage = staticCompositionLocalOf { LocalizationManager() }
 
-/**
- * Plain-language bilingual string catalog for ETB Verify.
- *
- * NOTE FOR NATIVE SPEAKER REVIEW:
- * All Amharic strings below are marked with `[AM-REVIEW]` comments so a native Amharic speaker
- * can review tone, everyday clarity, and regional phrasing.
- */
 object Loc {
-    // Brand & Splash
-    fun appTitle(isAm: Boolean) = if (isAm) "ETB Verify" else "ETB Verify"
-    // [AM-REVIEW] "Know your Birr is real"
-    fun tagline(isAm: Boolean) = if (isAm) "ብርዎ ትክክለኛ መሆኑን ይወቁ" else "Know your Birr is real"
-    // [AM-REVIEW] "Fast & simple note check"
-    fun appSubtitle(isAm: Boolean) = if (isAm) "ፈጣንና ቀላል የብር ፍተሻ" else "Fast & simple note check"
-
-    // Legacy compatibility aliases (mapped to plain language)
-    fun federalSuite(isAm: Boolean) = tagline(isAm)
-    fun nbeCore(isAm: Boolean) = appTitle(isAm)
-    fun publicScanner(isAm: Boolean) = checkBanknote(isAm)
-    fun noAccountReq(isAm: Boolean) = appSubtitle(isAm)
-    fun freeService(isAm: Boolean) = appSubtitle(isAm)
-
-    // Bottom Navigation (5 items: Home · Map · Scan · Alerts · Insights)
-    // [AM-REVIEW]
+    fun appTitle(isAm: Boolean) = if (isAm) "ETB verify • የኢትዮጵያ ብር ማረጋገጫ" else "ETB verify"
+    fun appSubtitle(isAm: Boolean) = if (isAm) "የኢትዮጵያ ብር የጸጥታና ትክክለኛነት ማረጋገጫ ስርዓት" else "National Currency Verification & Intelligence"
+    fun federalSuite(isAm: Boolean) = if (isAm) "ብሔራዊ የፍተሻ ስርዓት" else "FEDERAL INSPECTION SUITE"
+    fun nbeCore(isAm: Boolean) = if (isAm) "ካውንተርዎች AI" else "CounterWatch AI"
+    fun publicScanner(isAm: Boolean) = if (isAm) "የህዝብ ብር ማረጋገጫ ስካነር" else "ETB verify Public Scanner"
+    fun noAccountReq(isAm: Boolean) = if (isAm) "ፈጣን የብር ማረጋገጫ • መለያ አያስፈልግም" else "Instant AI Banknote Authentication • No Account Required"
+    fun freeService(isAm: Boolean) = if (isAm) "ነፃ የህዝብ አገልግሎት • ለሁሉም ክፍት" else "Free Public Service • Open for all citizens & merchants"
+    
+    // Bottom Navigation
     fun navHome(isAm: Boolean) = if (isAm) "መነሻ" else "Home"
-    // [AM-REVIEW]
-    fun navMap(isAm: Boolean) = if (isAm) "ካርታ" else "Map"
-    // [AM-REVIEW]
     fun navScan(isAm: Boolean) = if (isAm) "ቃኝ" else "Scan"
-    // [AM-REVIEW]
-    fun navAlerts(isAm: Boolean) = if (isAm) "ማስጠንቀቂያ" else "Alerts"
-    // [AM-REVIEW] Renamed from "Intelligence" / "Intel" -> "Insights"
-    fun navInsights(isAm: Boolean) = if (isAm) "መረጃ" else "Insights"
-    fun navProfile(isAm: Boolean) = navInsights(isAm)
+    fun navMap(isAm: Boolean) = if (isAm) "የማጭበርበር ካርታ" else "Fraud Map"
+    fun navAlerts(isAm: Boolean) = if (isAm) "ማስጠንቀቂያዎች" else "Alerts"
+    fun navProfile(isAm: Boolean) = if (isAm) "ኢንተሊጀንስ" else "Intelligence"
 
-    // Home Hero & Quick Actions
-    // [AM-REVIEW]
-    fun checkBanknote(isAm: Boolean) = if (isAm) "ብር ይፈትሹ" else "Check a Banknote"
-    // [AM-REVIEW]
-    fun scan100Or200(isAm: Boolean) = if (isAm) "100 ወይም 200 ብር ይቃኙ" else "Scan 100 or 200 ETB"
-    // [AM-REVIEW]
-    fun howToCheck(isAm: Boolean) = if (isAm) "እንዴት እንደሚፈተሽ" else "How to Check"
-    // [AM-REVIEW]
-    fun reportAFake(isAm: Boolean) = if (isAm) "ሀሰተኛ ሪፖርት" else "Report a Fake"
-    // [AM-REVIEW]
+    // Dashboard Actions
+    fun snapScanTitle(isAm: Boolean) = if (isAm) "ፎቶ አንስተው በብርሃን ይመርምሩ" else "Snap & Scan with Flashlight"
+    fun snapScanDesc(isAm: Boolean) = if (isAm) "የ 100 እና 200 ብር ኖቶችን ፈጣን በሆነ የካሜራ AI ያረጋግጡ" else "Instant camera verification for 100 & 200 ETB banknotes. Hold note steady in any lighting."
+    fun reportIncident(isAm: Boolean) = if (isAm) "አስመሳይ ብር ሪፖርት ያድርጉ" else "Report Incident"
+    fun reportIncidentSub(isAm: Boolean) = if (isAm) "የተጠረጠረ ብር ከቦታው መረጃ ጋር" else "Submit forged note with real-time GPS tag"
     fun fraudMap(isAm: Boolean) = if (isAm) "የአደጋ ካርታ" else "Fraud Map"
-    // [AM-REVIEW] Renamed from "Audit Archive" -> "Scan History"
-    fun scanHistory(isAm: Boolean) = if (isAm) "የፍተሻ ታሪክ" else "Scan History"
-    // [AM-REVIEW] Renamed from "Inspection Telemetry" -> "Your Checks"
-    fun yourChecks(isAm: Boolean) = if (isAm) "የእርስዎ ፍተሻዎች" else "Your Checks"
-    // [AM-REVIEW]
-    fun learnAndPolicy(isAm: Boolean) = if (isAm) "ትምህርትና ህግ" else "Learn & Policy"
-    // [AM-REVIEW]
-    fun learnAndPolicySub(isAm: Boolean) = if (isAm) "ፈተና፣ ማረጋገጫ ዝርዝርና ህጎች" else "Quiz, checklist & rules"
-    // [AM-REVIEW] Renamed from "Review Signatures" -> "See Details"
-    fun seeDetails(isAm: Boolean) = if (isAm) "ዝርዝር እይ" else "See Details"
-    // [AM-REVIEW]
+    fun fraudMapSub(isAm: Boolean) = if (isAm) "የአዲስ አበባ አደጋ ቀጠናዎች ራዳር" else "Live Addis Ababa hotspot radar & telemetry"
+    fun auditArchive(isAm: Boolean) = if (isAm) "የተመረመሩ ማህደር" else "Audit Archive"
+    fun auditArchiveSub(isAm: Boolean) = if (isAm) "በምስጠራ የተረጋገጡ ፍተሻዎች" else "Cryptographically Signed Scans"
     fun viewAll(isAm: Boolean) = if (isAm) "ሁሉንም እይ" else "View All"
 
-    // Counters
-    // [AM-REVIEW]
-    fun totalScans(isAm: Boolean) = if (isAm) "ጠቅላላ" else "Total"
-    // [AM-REVIEW]
+    // Telemetry
+    fun inspectionTelemetry(isAm: Boolean) = if (isAm) "የፍተሻ ስታትስቲክስ" else "Inspection Telemetry"
+    fun totalScans(isAm: Boolean) = if (isAm) "ጠቅላላ ፍተሻ" else "Scans Total"
     fun genuine(isAm: Boolean) = if (isAm) "ትክክለኛ" else "Genuine"
-    // [AM-REVIEW]
-    fun suspect(isAm: Boolean) = if (isAm) "የተጠረጠረ" else "Suspect"
-    // [AM-REVIEW]
-    fun scanAgain(isAm: Boolean) = if (isAm) "እንደገና ይቃኙ" else "Scan Again"
-    fun forged(isAm: Boolean) = suspect(isAm)
-    fun intercepted(isAm: Boolean) = suspect(isAm)
+    fun forged(isAm: Boolean) = if (isAm) "የተጭበረበረ" else "Forged"
+    fun intercepted(isAm: Boolean) = if (isAm) "የተያዙ" else "Intercepted"
     fun thisMonth(isAm: Boolean) = if (isAm) "በዚህ ወር" else "This month"
 
-    // Scanner 3-step guide
-    // [AM-REVIEW]
-    fun stepFlat(isAm: Boolean) = if (isAm) "1 ጠፍጣፋ ያድርጉ" else "1 Place flat"
-    // [AM-REVIEW]
-    fun stepLight(isAm: Boolean) = if (isAm) "2 በቂ ብርሃን" else "2 Good light"
-    // [AM-REVIEW]
-    fun stepSteady(isAm: Boolean) = if (isAm) "3 ሳይንቀሳቀስ ይያዙ" else "3 Hold steady"
+    // Alert Banner
+    fun criticalAlert(isAm: Boolean) = if (isAm) "አስቸኳይ ማስጠንቀቂያ • መርካቶ ቀጠና" else "CRITICAL ALERT • Merkato Zone"
+    fun alertDesc(isAm: Boolean) = if (isAm) "የተጭበረበረ 200 ብር በስርጭት ላይ ይገኛል" else "Counterfeit 200 ETB In Circulation"
+    fun alertDetail(isAm: Boolean) = if (isAm) "3 ተመሳሳይ የተጭበረበሩ ተከታታይ ቁጥሮች በመርካቶ አካባቢ ተገኝተዋል" else "3 forged serial series flagged near Merkato, Addis Ababa within the last hour."
+    fun reviewSignatures(isAm: Boolean) = if (isAm) "ምልክቶችን ይመርምሩ" else "Review Signatures"
 
-    // Result actions
-    // [AM-REVIEW]
-    fun scanAnother(isAm: Boolean) = if (isAm) "ሌላ ብር ይቃኙ" else "Scan Another"
-    // [AM-REVIEW]
-    fun reportThisNote(isAm: Boolean) = if (isAm) "ይህን ብር ሪፖርት ያድርጉ" else "Report This Note"
-    // [AM-REVIEW]
-    fun genuineReason(isAm: Boolean, denom: Int) = if (isAm) {
-        "የደህንነት ክሩና የውሃ ምልክቱ ከትክክለኛ $denom ብር ጋር ይመሳሰላሉ።"
-    } else {
-        "Security thread and watermark match a real $denom ETB note."
-    }
-    // [AM-REVIEW]
-    fun suspectReason(isAm: Boolean, denom: Int) = if (isAm) {
-        "ቀለሙና የህትመት ጥራቱ ከትክክለኛ $denom ብር ይለያሉ።"
-    } else {
-        "Colors look different from a real $denom ETB note."
-    }
-    // [AM-REVIEW]
-    fun scanAgainReason(isAm: Boolean) = if (isAm) {
-        "ፎቶው ግልጽ አይደለም። ብርሃን ጨምሩ፣ ብሩን ጠፍጣፋ ያድርጉና ቀረብ ብለው ይያዙ።"
-    } else {
-        "The photo was unclear. Add more light, flatten the note, and move slightly closer."
-    }
+    // Inspection
+    fun genuineBanknote(isAm: Boolean) = if (isAm) "ትክክለኛ የኢትዮጵያ ብር" else "GENUINE BANKNOTE"
+    fun counterfeitDetected(isAm: Boolean) = if (isAm) "የተጭበረበረ ብር ተገኝቷል!" else "COUNTERFEIT DETECTED"
+    fun certifiedHash(isAm: Boolean) = if (isAm) "በመሣሪያው ላይ ባለው የ AI ሞዴል የተረጋገጠ" else "Checked by on-device AI model"
+    fun highAuthenticity(isAm: Boolean) = if (isAm) "ከፍተኛ ትክክለኛነት ምዘና" else "High Authenticity Rating"
+    fun counterfeitRisk(isAm: Boolean) = if (isAm) "የማጭበርበር ስጋት" else "Counterfeit Risk"
+    fun nbeStatus(isAm: Boolean) = if (isAm) "የሞዴል ሁኔታ" else "AI Model Status"
+    fun scanNext(isAm: Boolean) = if (isAm) "ቀጣዩን ብር ይመርምሩ" else "Scan Next Banknote"
+    fun callPolice(isAm: Boolean) = if (isAm) "ለፌዴራል ፖሊስ ይደውሉ (991 / 8044)" else "Call Federal Police Hotline (991 / 8044)"
+    fun broadcastHeatmap(isAm: Boolean) = if (isAm) "ለቀጥታ ካርታው ሪፖርት አድርግ" else "Broadcast to Live Fraud Heatmap"
+    fun legalDirective(isAm: Boolean) = if (isAm) "ማስጠንቀቂያ • የህግ መመሪያ" else "Legal Safekeeping Directive"
+    fun legalDesc(isAm: Boolean) = if (isAm) "በኢትዮጵያ ፌዴራል አዋጅ (አዋጅ ቁጥር 1110/2019) መሰረት የተጭበረበረ ገንዘብ ማሰራጨት ወይም መልሶ መስጠት በጥብቅ የተከለከለ ነው።" else "Under Ethiopian Federal Law (Proc. 1110/2019), it is strictly unlawful to circulate, pass on, or return counterfeit currency to the payer."
 
-    // Legacy compatibility helpers
-    fun snapScanTitle(isAm: Boolean) = checkBanknote(isAm)
-    fun snapScanDesc(isAm: Boolean) = scan100Or200(isAm)
-    fun reportIncident(isAm: Boolean) = reportAFake(isAm)
-    fun reportIncidentSub(isAm: Boolean) = if (isAm) "ከቦታው ጋር ያሳውቁ" else "Share location and details"
-    fun fraudMapSub(isAm: Boolean) = if (isAm) "የአካባቢ አደጋ ቦታዎች" else "Nearby counterfeit warnings"
-    fun auditArchive(isAm: Boolean) = scanHistory(isAm)
-    fun auditArchiveSub(isAm: Boolean) = if (isAm) "ያለፉ ፍተሻዎችዎ" else "Your saved checks"
-    fun inspectionTelemetry(isAm: Boolean) = yourChecks(isAm)
-    fun criticalAlert(isAm: Boolean) = if (isAm) "አዲስ ሀሰተኛ 200 ብር • አዳማ" else "New fake 200 ETB seen in Adama"
-    fun alertDesc(isAm: Boolean) = if (isAm) "አዲስ ሀሰተኛ 200 ብር በአዳማ ታይቷል · ከ2 ሰዓት በፊት" else "New fake 200 ETB seen in Adama · 2h ago"
-    fun alertDetail(isAm: Boolean) = if (isAm) "ተመሳሳይ ተከታታይ ቁጥር ያላቸው ብሮች ታይተዋል። ዝርዝር ለማየት ይንኩ።" else "Notes with similar colors and serial numbers were reported. Tap to view details."
-    fun reviewSignatures(isAm: Boolean) = seeDetails(isAm)
-    fun genuineBanknote(isAm: Boolean) = genuine(isAm)
-    fun counterfeitDetected(isAm: Boolean) = suspect(isAm)
-    fun certifiedHash(isAm: Boolean) = if (isAm) "በስልክዎ ላይ ተፈትሿል" else "Checked on your phone"
-    fun highAuthenticity(isAm: Boolean) = genuine(isAm)
-    fun counterfeitRisk(isAm: Boolean) = suspect(isAm)
-    fun nbeStatus(isAm: Boolean) = if (isAm) "ሁኔታ" else "Status"
-    fun scanNext(isAm: Boolean) = scanAnother(isAm)
-    fun callPolice(isAm: Boolean) = if (isAm) "ፖሊስ ይደውሉ (991 / 8044)" else "Call Police (991 / 8044)"
-    fun broadcastHeatmap(isAm: Boolean) = reportThisNote(isAm)
-    fun legalDirective(isAm: Boolean) = if (isAm) "የህግ ማሳሰቢያ" else "What the law says"
-    fun legalDesc(isAm: Boolean) = if (isAm) "በአዋጅ 1110/2019 መሰረት ሀሰተኛ ብር መልሶ መስጠት ወይም ማሰራጨት የተከለከለ ነው።" else "Under Ethiopian law (Proc. 1110/2019), do not spend or return a suspected fake note."
+    // Phase 1: Police Help & Uncertain Verdict
+    fun uncertainTitle(isAm: Boolean) = if (isAm) "እርግጠኛ ያልሆነ ውጤት" else "UNCERTAIN RESULT"
+    fun uncertainPill(isAm: Boolean) = if (isAm) "የ AI ፍተሻ፡ እርግጠኛ አይደለም" else "AI SCREENING: UNCERTAIN"
+    fun uncertainHelp(isAm: Boolean) = if (isAm) "እባክዎ ብሩን በጥሩ ብርሃን እንደገና ይቃኙ ወይም የደህንነት ምልክቶችን በእጅ ይፈትሹ።" else "Please rescan the banknote in good lighting or check the security features by hand."
+    fun reportToPolice(isAm: Boolean) = if (isAm) "ለፖሊስ ሪፖርት ያድርጉ" else "Report to Police"
+    fun reportToPoliceSub(isAm: Boolean) = if (isAm) "ደህንነት መመሪያ፣ 991 ጥሪ እና SMS ቦታ" else "Safety guidance, call 991, and SMS location"
+    fun policeHelpTitle(isAm: Boolean) = if (isAm) "የፖሊስ እርዳታ" else "Police Help"
+    fun policeHelpSubtitle(isAm: Boolean) = if (isAm) "አስቸኳይ ደህንነት እና ሪፖርት" else "Emergency safety & reporting"
+    fun policeSafetyWarning(isAm: Boolean) = if (isAm) "ይህ የብር ኖት ሀሰተኛ ሊሆን ይችላል። ከማንም ጋር አይከራከሩ ወይም ማንንም አይከተሉ።" else "This note may be fake. Don't argue with or follow anyone."
+    fun policeCallButton(isAm: Boolean) = if (isAm) "ለፖሊስ ይደውሉ (991)" else "Call Police (991)"
+    fun policeCallSub(isAm: Boolean) = if (isAm) "የስልክ መደወያውን በ991 ይከፍታል (ራሱ አይደውልም)" else "Opens dialer with 991 (never calls automatically)"
+    fun policeSmsButton(isAm: Boolean) = if (isAm) "SMS ይላኩ" else "Send SMS"
+    fun policeSmsSubReady(isAm: Boolean) = if (isAm) "የተዘጋጀ መልእክት በSMS መተግበሪያ ይከፍታል (ራሱ አይልክም)" else "Opens SMS app with details (never sends automatically)"
+    fun policeSmsDisabledNote(isAm: Boolean) = if (isAm) "የተፈተነ የፖሊስ SMS ቁጥር እስኪዘጋጅ ድረስ SMS ተሰናክሏል።" else "SMS is disabled until a tested police SMS number is configured."
+    fun policeLocationTitle(isAm: Boolean) = if (isAm) "የእርስዎ ቦታ" else "Your Location"
+    fun policeGpsOffHint(isAm: Boolean) = if (isAm) "GPS ጠፍቷል ወይም ቦታ አልተገኘም። እባክዎ ቦታዎን ከታች ይጻፉ።" else "GPS is off or unavailable. Please type your location below."
+    fun policeManualLocationLabel(isAm: Boolean) = if (isAm) "ቦታ / አካባቢ (ለምሳሌ፡ መርካቶ፣ አዲስ አበባ)" else "Place / landmark (e.g., Merkato, Addis Ababa)"
+    fun policeRetryGps(isAm: Boolean) = if (isAm) "GPS እንደገና ሞክር" else "Retry GPS"
+    fun policeUseLocation(isAm: Boolean) = if (isAm) "GPS ቦታ ፍቀድ" else "Allow Location"
+    fun policeNoteSummaryTitle(isAm: Boolean) = if (isAm) "የተጠረጠረው ኖት መረጃ" else "Suspected Note Details"
+    fun policeSmsPreviewTitle(isAm: Boolean) = if (isAm) "የSMS መልእክት ቅድመ-ዕይታ" else "SMS Message Preview"
 }
+

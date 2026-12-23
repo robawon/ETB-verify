@@ -1,44 +1,36 @@
 package com.example.presentation.screens.alerts
 
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
-import androidx.compose.material.icons.automirrored.outlined.MenuBook
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.example.domain.model.HotspotZone
+import androidx.compose.ui.unit.sp
+import com.example.data.repository.IntelligenceRepository
 import com.example.domain.model.RiskLevel
 import com.example.presentation.components.BottomShieldNavigation
-import com.example.presentation.components.GlowingAppBackground
+import com.example.presentation.components.DemoBadge
 import com.example.presentation.components.TopShieldBar
-import com.example.presentation.localization.Loc
 import com.example.presentation.localization.LocalAppLanguage
 import com.example.ui.theme.*
 
-/**
- * Calm, divider-separated Alerts feed opening a clear Alert Detail sheet.
- */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AlertsScreen(
-    liveHotspots: List<HotspotZone>,
-    isLoading: Boolean = false,
-    errorMessage: String? = null,
+    intelRepo: IntelligenceRepository,
     onNavigateToHome: () -> Unit,
     onNavigateToScan: () -> Unit,
     onNavigateToMap: () -> Unit,
@@ -47,317 +39,182 @@ fun AlertsScreen(
 ) {
     val langManager = LocalAppLanguage.current
     val isAm = langManager.isAmharic()
-    val colors = ETBTheme.colors
-    val hotspots = liveHotspots
-    var selectedAlert by remember { mutableStateOf<HotspotZone?>(null) }
+    val hotspots = remember { intelRepo.getHotspots() }
 
-    GlowingAppBackground {
-        Scaffold(
-            topBar = {
-                TopShieldBar(
-                    title = Loc.navAlerts(isAm),
-                    // [AM-REVIEW]
-                    subtitle = if (isAm) "የአካባቢ ሀሰተኛ ብር ማስጠንቀቂያዎች" else "Recent fake note warnings"
-                )
-            },
-            bottomBar = {
-                BottomShieldNavigation(
-                    currentRoute = "alerts",
-                    onNavigate = { route ->
-                        when (route) {
-                            "home" -> onNavigateToHome()
-                            "scanner" -> onNavigateToScan()
-                            "fraud_map" -> onNavigateToMap()
-                            "intelligence" -> onNavigateToIntel()
-                        }
+    Scaffold(
+        topBar = {
+            TopShieldBar(
+                title = if (isAm) "የአደጋ ማስጠንቀቂያዎች" else "Nearby Threat Alerts",
+                subtitle = "Active Geofence Radar"
+            )
+        },
+        bottomBar = {
+            BottomShieldNavigation(
+                currentRoute = "alerts",
+                onNavigate = { route ->
+                    when (route) {
+                        "home" -> onNavigateToHome()
+                        "scanner" -> onNavigateToScan()
+                        "fraud_map" -> onNavigateToMap()
+                        "intelligence" -> onNavigateToIntel()
                     }
-                )
-            },
-            containerColor = Color.Transparent
-        ) { paddingValues ->
-            LazyColumn(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-                    .testTag("alerts_screen_content"),
-                contentPadding = PaddingValues(top = AppSpace.md, bottom = AppSpace.xl)
-            ) {
-                item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = AppSpace.md),
-                        verticalArrangement = Arrangement.spacedBy(AppSpace.xxs)
-                    ) {
-                        Text(
-                            // [AM-REVIEW]
-                            text = if (isAm) "${hotspots.size} የአካባቢ ማስጠንቀቂያዎች" else "${hotspots.size} active warnings",
-                            style = MaterialTheme.typography.headlineSmall.tabular(),
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            // [AM-REVIEW]
-                            text = if (isAm) "ዝርዝር ለማየት ማንኛውንም ማስጠንቀቂያ ይንኩ (የቀጥታ ማመሳሰል)" else "Select a warning for details. Live cloud sync.",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textSecondary
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(AppSpace.md))
-                    HorizontalDivider(color = colors.border, thickness = 1.dp)
                 }
+            )
+        },
+        containerColor = MaterialTheme.colorScheme.surface
+    ) { paddingValues ->
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .testTag("alerts_screen_content"),
+            contentPadding = PaddingValues(16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            item {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    DemoBadge()
+                }
+            }
 
-                if (isLoading && hotspots.isEmpty()) {
-                    item {
+            // Geofence status card
+            item {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color(0xFF04200C),
+                    border = androidx.compose.foundation.BorderStroke(1.dp, EthioGreenFixed),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier.padding(16.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
                         Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = AppSpace.xxl),
+                                .size(44.dp)
+                                .clip(CircleShape)
+                                .background(Color(0x3300FF66)),
                             contentAlignment = Alignment.Center
                         ) {
-                            CircularProgressIndicator(color = BrandLime)
+                            Icon(Icons.Default.CellTower, contentDescription = null, tint = EthioGreenFixed, modifier = Modifier.size(24.dp))
                         }
-                    }
-                } else if (errorMessage != null && hotspots.isEmpty()) {
-                    item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(AppSpace.lg),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(AppSpace.xs)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CloudOff,
-                                contentDescription = null,
-                                tint = colors.suspectFg,
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Text(
-                                text = errorMessage,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.suspectFg
-                            )
-                        }
-                    }
-                } else if (hotspots.isEmpty()) {
-                    item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(AppSpace.xl),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(AppSpace.xs)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.VerifiedUser,
-                                contentDescription = null,
-                                tint = colors.genuineFg,
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Text(
-                                // [AM-REVIEW]
-                                text = if (isAm) "ምንም የቀጥታ ማስጠንቀቂያ የለም" else "No live warnings yet",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                // [AM-REVIEW]
-                                text = if (isAm) "ሪፖርት ሲላክ እዚህ ወዲያው ይታያል።" else "Community counterfeit reports will appear here in real time.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textSecondary
-                            )
-                        }
-                    }
-                }
-
-                itemsIndexed(hotspots, key = { _, h -> h.id }) { index, hotspot ->
-                    val isHigh = hotspot.risk == RiskLevel.HIGH
-                    val isMed = hotspot.risk == RiskLevel.MEDIUM
-                    val badgeFg = when {
-                        isHigh -> colors.suspectFg
-                        isMed -> colors.amberFg
-                        else -> colors.genuineFg
-                    }
-                    val badgeIcon = when {
-                        isHigh -> Icons.Outlined.WarningAmber
-                        isMed -> Icons.Outlined.Info
-                        else -> Icons.Outlined.CheckCircle
-                    }
-                    val riskLabel = when {
-                        // [AM-REVIEW]
-                        isHigh -> if (isAm) "ከፍተኛ ስጋት" else "High risk"
-                        isMed -> if (isAm) "መጠነኛ ስጋት" else "Medium risk"
-                        else -> if (isAm) "ዝቅተኛ ስጋት" else "Low risk"
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .clickable { selectedAlert = hotspot }
-                            .padding(horizontal = AppSpace.md, vertical = AppSpace.md)
-                            .testTag("alert_card_${hotspot.id}"),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(
-                            imageVector = badgeIcon,
-                            contentDescription = riskLabel,
-                            tint = badgeFg,
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(AppSpace.sm))
+                        Spacer(modifier = Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)
-                            ) {
-                                Text(
-                                    text = riskLabel,
-                                    color = badgeFg,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
-                                )
-                                Text(
-                                    text = "· ${hotspot.timeAgo}",
-                                    color = colors.textSecondary,
-                                    style = MaterialTheme.typography.labelMedium.tabular()
-                                )
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Box(modifier = Modifier.size(7.dp).clip(CircleShape).background(EthioGreenFixed))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("GEOFENCE SURVEILLANCE ACTIVE", color = EthioGreenFixed, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                             }
-                            Spacer(modifier = Modifier.height(AppSpace.xxs))
                             Text(
-                                text = if (isAm) hotspot.nameAm else hotspot.nameEn,
-                                color = colors.textPrimary,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
+                                text = if (isAm) "በአቅራቢያ ያሉ የብር አደጋዎች ክትትል" else "Proximity Threat Radar: Addis Ababa",
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                fontSize = 13.sp
                             )
-                            Spacer(modifier = Modifier.height(AppSpace.xxs))
                             Text(
-                                text = hotspot.batchDescription,
-                                color = colors.textSecondary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
+                                text = "Radius: 5.0 km • Background Telemetry Active",
+                                color = Color(0xFFA0C0A0),
+                                fontSize = 11.sp
                             )
                         }
-                        Spacer(modifier = Modifier.width(AppSpace.xs))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                            contentDescription = Loc.seeDetails(isAm),
-                            tint = colors.textSecondary,
-                            modifier = Modifier.padding(top = AppSpace.xxs)
-                        )
-                    }
-                    if (index < hotspots.lastIndex) {
-                        HorizontalDivider(
-                            color = colors.border,
-                            thickness = 1.dp,
-                            modifier = Modifier.padding(start = AppSpace.xxxl)
-                        )
-                    } else {
-                        HorizontalDivider(color = colors.border, thickness = 1.dp)
                     }
                 }
             }
-        }
-    }
 
-    selectedAlert?.let { alert ->
-        val isHigh = alert.risk == RiskLevel.HIGH
-        val badgeColor = if (isHigh) colors.suspectFg else if (alert.risk == RiskLevel.MEDIUM) colors.amberFg else colors.genuineFg
-        ModalBottomSheet(
-            onDismissRequest = { selectedAlert = null },
-            containerColor = colors.card,
-            shape = RoundedCornerShape(topStart = AppRadius.lg, topEnd = AppRadius.lg)
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = AppSpace.md)
-                    .padding(bottom = AppSpace.xl)
-                    .testTag("alert_detail_sheet"),
-                verticalArrangement = Arrangement.spacedBy(AppSpace.md)
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(AppSpace.sm)
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.WarningAmber,
-                        contentDescription = null,
-                        tint = badgeColor,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Column {
-                        Text(
-                            text = if (isAm) alert.nameAm else alert.nameEn,
-                            style = MaterialTheme.typography.titleLarge,
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            text = "${alert.subCity} · ${alert.distanceKm} km · ${alert.timeAgo}",
-                            style = MaterialTheme.typography.bodySmall.tabular(),
-                            color = colors.textSecondary
-                        )
-                    }
-                }
-
+            item {
                 Text(
-                    text = alert.batchDescription,
-                    style = MaterialTheme.typography.bodyLarge,
-                    color = colors.textPrimary
+                    text = if (isAm) "የቅርብ ጊዜ አደጋዎች" else "Active Threat Broadcasts",
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
+            }
 
-                HorizontalDivider(color = colors.border, thickness = 1.dp)
+            items(hotspots) { hotspot ->
+                val isHigh = hotspot.risk == RiskLevel.HIGH
+                val borderColor = if (isHigh) EthioRed else if (hotspot.risk == RiskLevel.MEDIUM) Color(0xFFFEDF10) else EthioGreen
+                val bgHeader = if (isHigh) Color(0xFFFFEBEE) else if (hotspot.risk == RiskLevel.MEDIUM) Color(0xFFFEFBE8) else Color(0xFFE8F5E9)
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = SurfaceContainerLowest,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, borderColor),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        // [AM-REVIEW]
-                        text = if (isAm) "የተመዘገቡ ሪፖርቶች" else "Reports in area",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary
-                    )
-                    Text(
-                        text = "${alert.reportsCount}",
-                        style = MaterialTheme.typography.titleMedium.tabular(),
-                        color = colors.textPrimary
-                    )
-                }
+                    Column(modifier = Modifier.padding(14.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Surface(
+                                color = bgHeader,
+                                shape = RoundedCornerShape(8.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        if (isHigh) Icons.Default.Warning else Icons.Default.Info,
+                                        contentDescription = null,
+                                        tint = if (isHigh) EthioRed else Color(0xFF716200),
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = "${hotspot.risk.name} THREAT • ${hotspot.distanceKm} km",
+                                        color = if (isHigh) EthioRed else Color(0xFF716200),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                            }
+                            Text(hotspot.timeAgo, fontSize = 11.sp, color = MaterialTheme.colorScheme.outline)
+                        }
 
-                Button(
-                    onClick = {
-                        selectedAlert = null
-                        onNavigateToScan()
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = BrandLime, contentColor = BrandInk),
-                    shape = AppRadius.mediumShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) {
-                    Icon(Icons.Outlined.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(AppSpace.xs))
-                    Text(Loc.checkBanknote(isAm), style = MaterialTheme.typography.labelLarge)
-                }
+                        Spacer(modifier = Modifier.height(10.dp))
 
-                OutlinedButton(
-                    onClick = {
-                        selectedAlert = null
-                        onInspectGuideClick()
-                    },
-                    border = BorderStroke(1.dp, colors.border),
-                    shape = AppRadius.mediumShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                ) {
-                    Icon(Icons.AutoMirrored.Outlined.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp), tint = colors.textPrimary)
-                    Spacer(modifier = Modifier.width(AppSpace.xs))
-                    Text(Loc.howToCheck(isAm), color = colors.textPrimary, style = MaterialTheme.typography.labelLarge)
+                        Text(
+                            text = if (isAm) hotspot.nameAm else hotspot.nameEn,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.sp
+                        )
+
+                        Spacer(modifier = Modifier.height(4.dp))
+
+                        Text(
+                            text = if (isHigh)
+                                "Counterfeit Alert: Multiple counterfeit incidents have recently been reported nearby. Verify all received cash carefully."
+                            else
+                                hotspot.batchDescription,
+                            fontSize = 12.sp,
+                            lineHeight = 16.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End
+                        ) {
+                            TextButton(
+                                onClick = onInspectGuideClick,
+                                contentPadding = PaddingValues(0.dp)
+                            ) {
+                                Icon(Icons.Default.MenuBook, contentDescription = null, tint = EthioGreen, modifier = Modifier.size(14.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = if (isAm) "የጸጥታ ምልክቶችን እይ >" else "Check Security Signs >",
+                                    color = EthioGreen,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }

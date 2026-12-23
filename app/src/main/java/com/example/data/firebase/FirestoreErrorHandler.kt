@@ -1,7 +1,10 @@
 package com.example.data.firebase
 
 import android.util.Log
-import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.Firebase
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestoreException
+import kotlinx.coroutines.CancellationException
 import org.json.JSONArray
 import org.json.JSONObject
 
@@ -11,48 +14,47 @@ enum class OperationType(val value: String) {
     DELETE("delete"),
     LIST("list"),
     GET("get"),
-    WRITE("write")
+    WRITE("write"),
 }
 
 /**
- * Logs structured diagnostics for Firestore failures without exposing secrets
- * or crashing the app flow.
+ * Logs structured JSON diagnostics for Firestore operations (never throws).
  */
 fun handleFirestoreError(
-    error: Throwable,
+    exception: Throwable,
     operationType: OperationType,
-    path: String?,
-    auth: FirebaseAuth? = null
+    path: String?
 ): String {
-    val currentUser = auth?.currentUser
-    val providerInfo = JSONArray().apply {
-        currentUser?.providerData?.forEach { info ->
-            put(
-                JSONObject().apply {
-                    put("providerId", info.providerId)
-                    put("displayName", info.displayName)
-                    put("email", info.email)
-                }
-            )
+    val causes = generateSequence(exception) { it.cause }
+    val rootError = causes.firstOrNull { it is FirebaseFirestoreException }
+        ?: causes.firstOrNull { it !is CancellationException }
+        ?: exception
+
+    val currentUser = runCatching { Firebase.auth.currentUser }.getOrNull()
+
+    val providerInfoList = currentUser?.providerData?.map { provider ->
+        JSONObject().apply {
+            put("providerId", provider.providerId)
+            put("email", provider.email)
         }
+    } ?: emptyList()
+
+    val authInfoJson = JSONObject().apply {
+        put("userId", currentUser?.uid)
+        put("email", currentUser?.email)
+        put("emailVerified", currentUser?.isEmailVerified)
+        put("tenantId", currentUser?.tenantId)
+        put("providerInfo", JSONArray(providerInfoList))
     }
 
-    val payload = JSONObject().apply {
-        put("error", error.message ?: error::class.java.simpleName)
+    val errorInfoJson = JSONObject().apply {
+        put("error", rootError.message ?: rootError.toString())
         put("operationType", operationType.value)
-        put("path", path ?: JSONObject.NULL)
-        put(
-            "authInfo",
-            JSONObject().apply {
-                put("userId", currentUser?.uid ?: JSONObject.NULL)
-                put("email", currentUser?.email ?: JSONObject.NULL)
-                put("emailVerified", currentUser?.isEmailVerified ?: false)
-                put("isAnonymous", currentUser?.isAnonymous ?: false)
-                put("providerInfo", providerInfo)
-            }
-        )
-    }.toString()
+        put("path", path)
+        put("authInfo", authInfoJson)
+    }
 
-    Log.e("FirestoreError", payload, error)
-    return error.message ?: "Cloud sync error (${operationType.value})"
+    val jsonString = errorInfoJson.toString()
+    Log.e("FirestoreError", "Firestore Error: $jsonString")
+    return jsonString
 }
