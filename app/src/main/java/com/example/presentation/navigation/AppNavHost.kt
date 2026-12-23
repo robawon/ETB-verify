@@ -31,6 +31,7 @@ import com.example.presentation.screens.policy.PolicyCenterTab
 import com.example.presentation.screens.report.IncidentReportScreen
 import com.example.presentation.screens.result.InspectionResultScreen
 import com.example.presentation.screens.scanner.ScannerScreen
+import com.example.presentation.screens.settings.SettingsScreen
 import com.example.presentation.screens.splash.SplashScreen
 import com.example.presentation.viewmodel.CloudSyncViewModel
 
@@ -46,7 +47,10 @@ fun AppNavHost(
     classifier: BanknoteClassifier,
     serialOcr: BanknoteSerialOcr,
     userDisplayName: String? = null,
-    onSignOut: () -> Unit = {}
+    userEmail: String? = null,
+    userPhotoUrl: String? = null,
+    onSignOut: () -> Unit = {},
+    onDeleteAccount: suspend () -> Result<Unit> = { Result.success(Unit) }
 ) {
     val scans by cloudViewModel.mergedScans.collectAsStateWithLifecycle()
     val hotspots by cloudViewModel.hotspots.collectAsStateWithLifecycle()
@@ -55,6 +59,10 @@ fun AppNavHost(
     val alertsError by cloudViewModel.alertsError.collectAsStateWithLifecycle()
     val syncMessage by cloudViewModel.syncMessage.collectAsStateWithLifecycle()
     val errorMessage by cloudViewModel.errorMessage.collectAsStateWithLifecycle()
+    val cloudScansCount by cloudViewModel.cloudScansCount.collectAsStateWithLifecycle()
+    val incidentsCount by cloudViewModel.incidentsCount.collectAsStateWithLifecycle()
+    val isCloudScansLoading by cloudViewModel.isCloudScansLoading.collectAsStateWithLifecycle()
+    val isBusy by cloudViewModel.isBusy.collectAsStateWithLifecycle()
 
     val snackbarHostState = remember { SnackbarHostState() }
 
@@ -103,6 +111,7 @@ fun AppNavHost(
                     liveHotspots = hotspots,
                     userDisplayName = userDisplayName,
                     onSignOut = onSignOut,
+                    onNavigateToSettings = { navController.navigate(Routes.SETTINGS) },
                     onNavigateToScan = { navController.navigate(Routes.SCANNER) },
                     onNavigateToMap = { navController.navigate(Routes.FRAUD_MAP) },
                     onNavigateToReport = { navController.navigate(Routes.REPORT) },
@@ -290,6 +299,26 @@ fun AppNavHost(
                     onDeleteScan = { id ->
                         cloudViewModel.deleteScan(id)
                     },
+                    onBackClick = { navController.popBackStack() }
+                )
+            }
+
+            composable(Routes.SETTINGS) {
+                SettingsScreen(
+                    displayName = userDisplayName,
+                    email = userEmail,
+                    photoUrl = userPhotoUrl,
+                    syncedScansCount = cloudScansCount,
+                    incidentsCount = incidentsCount,
+                    isSyncLoading = isCloudScansLoading,
+                    syncErrorMessage = alertsError,
+                    isBusy = isBusy,
+                    onRefreshSync = { cloudViewModel.refreshCloudProfile() },
+                    onOpenPolicyCenter = {
+                        navController.navigate(Routes.policyCenterRoute(PolicyCenterTab.POLICY.name))
+                    },
+                    onSignOut = onSignOut,
+                    onDeleteAccount = onDeleteAccount,
                     onBackClick = { navController.popBackStack() }
                 )
             }

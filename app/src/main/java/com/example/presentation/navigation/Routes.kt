@@ -13,6 +13,7 @@ object Routes {
     const val HISTORY = "history"
     const val POLICY_CENTER = "policy_center"
     const val POLICY_CENTER_WITH_TAB = "policy_center?tab={tab}"
+    const val SETTINGS = "settings"
 
     fun policyCenterRoute(tab: String = "LEARN"): String = "policy_center?tab=$tab"
 }

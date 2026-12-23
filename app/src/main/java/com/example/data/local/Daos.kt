@@ -37,6 +37,9 @@ interface ScanDao {
 
     @Query("SELECT COUNT(*) FROM scan_records WHERE isGenuine = 0")
     fun getCounterfeitCount(): Flow<Int>
+
+    @Query("DELETE FROM scan_records")
+    suspend fun deleteAllScans()
 }
 
 @Dao
@@ -46,4 +49,7 @@ interface IncidentDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertIncident(incident: IncidentReportEntity): Long
+
+    @Query("DELETE FROM incident_reports")
+    suspend fun deleteAllIncidents()
 }

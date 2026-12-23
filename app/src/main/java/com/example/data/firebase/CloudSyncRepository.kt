@@ -229,6 +229,54 @@ class CloudSyncRepository(
         }
     }
 
+    /**
+     * Deletes all Firestore documents owned by the authenticated user
+     * (private scans, incident reports, authored community alerts, and profile).
+     */
+    suspend fun deleteAllUserData(uid: String): Result<Unit> {
+        return try {
+            val activeUid = requireUserId()
+            require(activeUid == uid) { "Authenticated user mismatch" }
+
+            val scansSnap = db.collection("users")
+                .document(uid)
+                .collection("scans")
+                .get()
+                .await()
+            deleteRefsInChunks(scansSnap.documents.map { it.reference })
+
+            val incidentsSnap = db.collection("incident_reports")
+                .whereEqualTo("userId", uid)
+                .get()
+                .await()
+            deleteRefsInChunks(incidentsSnap.documents.map { it.reference })
+
+            // Include visibility filter to satisfy the shared_alerts list security rule
+            val alertsSnap = db.collection("shared_alerts")
+                .whereEqualTo("visibility", "COMMUNITY")
+                .whereEqualTo("userId", uid)
+                .get()
+                .await()
+            deleteRefsInChunks(alertsSnap.documents.map { it.reference })
+
+            db.collection("users").document(uid).delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "users/$uid", auth)
+            Result.failure(e)
+        }
+    }
+
+    private suspend fun deleteRefsInChunks(refs: List<com.google.firebase.firestore.DocumentReference>) {
+        refs.chunked(400).forEach { chunk ->
+            val batch = db.batch()
+            chunk.forEach { batch.delete(it) }
+            batch.commit().await()
+        }
+    }
+
     companion object {
         private const val ADDIS_LAT = 9.0320
         private const val ADDIS_LNG = 38.7420

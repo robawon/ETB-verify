@@ -69,3 +69,41 @@ fun deleteScanPhoto(path: String) {
         // Ignore deletion errors
     }
 }
+
+data class ScanPhotoStorageStats(
+    val fileCount: Int,
+    val totalBytes: Long
+)
+
+/**
+ * Computes the count and total byte size of locally saved scan photos.
+ */
+fun getScanPhotosStats(context: Context): ScanPhotoStorageStats {
+    return try {
+        val photosDir = File(context.filesDir, "scan_photos")
+        val files = photosDir.listFiles()?.filter { it.isFile }.orEmpty()
+        ScanPhotoStorageStats(
+            fileCount = files.size,
+            totalBytes = files.sumOf { it.length() }
+        )
+    } catch (_: Exception) {
+        ScanPhotoStorageStats(0, 0L)
+    }
+}
+
+/**
+ * Removes all locally saved scan photos while leaving cloud metadata untouched.
+ */
+fun clearAllScanPhotos(context: Context): Int {
+    return try {
+        val photosDir = File(context.filesDir, "scan_photos")
+        val files = photosDir.listFiles()?.filter { it.isFile }.orEmpty()
+        var deleted = 0
+        files.forEach { file ->
+            if (file.delete()) deleted++
+        }
+        deleted
+    } catch (_: Exception) {
+        0
+    }
+}
