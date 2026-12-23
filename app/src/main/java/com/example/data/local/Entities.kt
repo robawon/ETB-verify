@@ -14,7 +14,7 @@ data class ScanRecordEntity(
     val timestamp: Long = System.currentTimeMillis(),
     val latitude: Double = 9.0320,
     val longitude: Double = 38.7420,
-    val locationName: String = "Addis Ababa Central",
+    val locationName: String = "Location not recorded",
     val defectsSummary: String = "",
     val notes: String = "",
     val imageUri: String = ""
@@ -33,5 +33,13 @@ data class IncidentReportEntity(
     val timestamp: Long = System.currentTimeMillis(),
     val notes: String,
     val isAnonymous: Boolean,
-    val isDispatched: Boolean = false
-)
+    val isDispatched: Boolean = false,
+    val syncStatus: String = SYNC_STATUS_SYNCED,
+    val syncAttempts: Int = 0,
+    val lastSyncError: String = ""
+) {
+    companion object {
+        const val SYNC_STATUS_PENDING = "PENDING"
+        const val SYNC_STATUS_SYNCED = "SYNCED"
+    }
+}

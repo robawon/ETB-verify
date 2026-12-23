@@ -4,6 +4,11 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.domain.model.ClassificationResult
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import org.tensorflow.lite.Interpreter
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -12,12 +17,18 @@ import java.nio.channels.FileChannel
 
 class BanknoteClassifier(private val context: Context) {
 
+    private val interpreterLock = Any()
+    private val initScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    @Volatile
     private var interpreter: Interpreter? = null
+    @Volatile
+    private var isClosed = false
     private val modelFileName = "Dense121_best_weights_mixed-III.tflite"
 
     companion object {
         private const val TAG = "BanknoteClassifier"
         const val INPUT_SIZE = 224
+        const val MIN_CONFIDENCE = 0.80f
         val CLASSES = listOf(
             "genuine_200_etb",
             "counterfeit_200_etb",
@@ -27,34 +38,80 @@ class BanknoteClassifier(private val context: Context) {
     }
 
     init {
-        initInterpreter()
-    }
-
-    private fun initInterpreter() {
-        try {
-            val assetFileDescriptor = context.assets.openFd(modelFileName)
-            val inputStream = FileInputStream(assetFileDescriptor.fileDescriptor)
-            val fileChannel = inputStream.channel
-            val startOffset = assetFileDescriptor.startOffset
-            val declaredLength = assetFileDescriptor.declaredLength
-            val modelBuffer = fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength)
-
-            val options = Interpreter.Options().apply {
-                setNumThreads(4)
-            }
-            interpreter = Interpreter(modelBuffer, options)
-            Log.i(TAG, "DenseNet121 TFLite Model loaded successfully from assets: $modelFileName")
-        } catch (e: Exception) {
-            Log.e(TAG, "Could not initialize TFLite model from assets, fallback heuristic enabled", e)
+        initScope.launch {
+            initInterpreter()
         }
     }
 
+    /**
+     * Initializes the TFLite interpreter by loading the model file from assets.
+     */
+    private fun initInterpreter() {
+        if (isClosed) return
+        val assetPath = findModelAssetPath()
+        if (assetPath == null) {
+            Log.i(TAG, "TFLite model ($modelFileName) not bundled in assets; model unavailable")
+            return
+        }
+
+        try {
+            context.assets.openFd(assetPath).use { assetFileDescriptor ->
+                FileInputStream(assetFileDescriptor.fileDescriptor).use { inputStream ->
+                    val fileChannel = inputStream.channel
+                    val startOffset = assetFileDescriptor.startOffset
+                    val declaredLength = assetFileDescriptor.declaredLength
+                    val modelBuffer = fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength)
+
+                    val options = Interpreter.Options().apply {
+                        setNumThreads(4)
+                    }
+                    val created = Interpreter(modelBuffer, options)
+                    synchronized(interpreterLock) {
+                        if (isClosed) {
+                            created.close()
+                        } else {
+                            interpreter = created
+                            Log.i(TAG, "DenseNet121 TFLite Model loaded successfully from assets: $assetPath")
+                        }
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            Log.w(TAG, "Could not initialize TFLite model from assets", e)
+        }
+    }
+
+    private fun findModelAssetPath(): String? {
+        return try {
+            val rootAssets = context.assets.list("").orEmpty()
+            if (modelFileName in rootAssets) {
+                return modelFileName
+            }
+            val modelDirAssets = context.assets.list("models").orEmpty()
+            if (modelFileName in modelDirAssets) {
+                return "models/$modelFileName"
+            }
+            null
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    /**
+     * Returns whether the TFLite model interpreter is successfully loaded.
+     */
     fun isModelLoaded(): Boolean = interpreter != null
 
+    /**
+     * Classifies the provided bitmap using the TFLite model, returning genuine, counterfeit, or uncertain result.
+     */
     fun classifyBanknote(bitmap: Bitmap, targetDenomination: Int = 0): ClassificationResult {
         val inter = interpreter
         if (inter == null) {
-            return generateHeuristicResult(targetDenomination)
+            return uncertainResult(
+                reason = "The AI model file is missing from this build, so the note cannot be checked.",
+                denomination = targetDenomination
+            )
         }
 
         return try {
@@ -105,15 +162,19 @@ class BanknoteClassifier(private val context: Context) {
             val predictedLabel = CLASSES[maxIndex]
             val isGenuine = predictedLabel.startsWith("genuine")
             val denomination = if (predictedLabel.contains("200")) 200 else 100
-            val normalizedConfidence = maxProb.coerceIn(0.65f, 0.999f)
+
+            if (maxProb < MIN_CONFIDENCE) {
+                val pct = (maxProb * 100).toInt()
+                return uncertainResult(
+                    reason = "Only $pct% sure. Put the note flat, use good light, and fill the frame.",
+                    denomination = denomination,
+                    confidence = maxProb,
+                    probabilities = probMap
+                )
+            }
 
             val defects = if (!isGenuine) {
-                listOf(
-                    "Missing micro-metallic security thread",
-                    "Watermark lacks intaglio gradation profile",
-                    "UV Fluorescent pigment missing on serial numbers",
-                    "Substrate fails crisp cotton-linen acoustic test"
-                )
+                listOf("AI model found visual patterns that do not match a genuine note")
             } else {
                 emptyList()
             }
@@ -122,19 +183,26 @@ class BanknoteClassifier(private val context: Context) {
                 label = predictedLabel,
                 isGenuine = isGenuine,
                 denomination = denomination,
-                confidence = normalizedConfidence,
-                serialNumber = if (isGenuine) "FJ 0302758" else "BD1029384",
+                confidence = maxProb,
+                serialNumber = "",
                 defects = defects,
-                verifiedSecurityFeaturesCount = if (isGenuine) 8 else 2,
                 rawLabel = predictedLabel,
-                allProbabilities = probMap
+                allProbabilities = probMap,
+                isUncertain = false,
+                uncertainReason = ""
             )
         } catch (e: Exception) {
             Log.e(TAG, "Error running TFLite inference", e)
-            generateHeuristicResult(targetDenomination)
+            uncertainResult(
+                reason = "Something went wrong while analysing the photo. Please try again.",
+                denomination = targetDenomination
+            )
         }
     }
 
+    /**
+     * Computes the softmax probability distribution from raw model outputs.
+     */
     private fun softmax(values: FloatArray): FloatArray {
         var max = Float.NEGATIVE_INFINITY
         for (v in values) {
@@ -152,29 +220,39 @@ class BanknoteClassifier(private val context: Context) {
         return exp
     }
 
-    private fun generateHeuristicResult(targetDenomination: Int): ClassificationResult {
-        val denom = if (targetDenomination in listOf(100, 200)) targetDenomination else 200
-        val label = "genuine_${denom}_etb"
+    /**
+     * Creates an uncertain ClassificationResult with the given reason and metadata.
+     */
+    private fun uncertainResult(
+        reason: String,
+        denomination: Int = 0,
+        confidence: Float = 0f,
+        probabilities: Map<String, Float> = emptyMap()
+    ): ClassificationResult {
+        val denom = if (denomination in listOf(100, 200)) denomination else 200
         return ClassificationResult(
-            label = label,
-            isGenuine = true,
+            label = "uncertain",
+            isGenuine = false,
             denomination = denom,
-            confidence = 0.987f,
-            serialNumber = if (denom == 200) "FJ 0302758" else "EK7731902",
+            confidence = confidence,
+            serialNumber = "",
             defects = emptyList(),
-            verifiedSecurityFeaturesCount = 8,
-            rawLabel = label,
-            allProbabilities = mapOf(
-                "genuine_200_etb" to (if (denom == 200) 0.987f else 0.005f),
-                "counterfeit_200_etb" to 0.004f,
-                "genuine_100_etb" to (if (denom == 100) 0.987f else 0.005f),
-                "counterfeit_100_etb" to 0.004f
-            )
+            rawLabel = "uncertain",
+            allProbabilities = probabilities,
+            isUncertain = true,
+            uncertainReason = reason
         )
     }
 
+    /**
+     * Closes the TFLite interpreter and releases resources.
+     */
     fun close() {
-        interpreter?.close()
-        interpreter = null
+        synchronized(interpreterLock) {
+            isClosed = true
+            initScope.cancel()
+            interpreter?.close()
+            interpreter = null
+        }
     }
 }
