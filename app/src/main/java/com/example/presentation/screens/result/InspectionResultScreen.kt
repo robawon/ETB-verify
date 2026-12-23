@@ -31,6 +31,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.domain.model.ClassificationResult
 import com.example.domain.model.formatModelLabel
@@ -47,6 +48,7 @@ import com.example.ui.theme.*
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -236,6 +238,24 @@ fun InspectionResultScreen(
                             textAlign = TextAlign.Center
                         )
 
+                        val capturedPhotoFile = remember(result.imagePath) {
+                            if (result.imagePath.isNotBlank()) File(result.imagePath).takeIf { it.exists() } else null
+                        }
+                        if (capturedPhotoFile != null) {
+                            Spacer(modifier = Modifier.height(16.dp))
+                            AsyncImage(
+                                model = capturedPhotoFile,
+                                contentDescription = if (isAm) "የተነሳው የብር ፎቶ" else "Captured banknote photo",
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(132.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .border(1.dp, cardBorder, RoundedCornerShape(16.dp))
+                                    .testTag("result_captured_photo")
+                            )
+                        }
+
                         Spacer(modifier = Modifier.height(20.dp))
 
                         Row(
@@ -357,17 +377,40 @@ fun InspectionResultScreen(
                     color = colors.textPrimary
                 )
 
-                val thumbRes = if (result.denomination == 100) R.drawable.etb_100_front else R.drawable.etb_200_front
-                Image(
-                    painter = painterResource(id = thumbRes),
-                    contentDescription = denomText,
-                    contentScale = ContentScale.Crop,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(140.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .border(1.dp, colors.border, RoundedCornerShape(16.dp))
-                )
+                val detailPhotoFile = remember(result.imagePath) {
+                    if (result.imagePath.isNotBlank()) File(result.imagePath).takeIf { it.exists() } else null
+                }
+                if (detailPhotoFile != null) {
+                    AsyncImage(
+                        model = detailPhotoFile,
+                        contentDescription = if (isAm) "የተነሳው የብር ፎቶ" else "Captured banknote photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+                            .testTag("result_detail_captured_photo")
+                    )
+                    Text(
+                        // [AM-REVIEW]
+                        text = if (isAm) "በፍተሻው ወቅት የተነሳ ፎቶ" else "Photo captured during this scan",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = colors.textSecondary
+                    )
+                } else {
+                    val thumbRes = if (result.denomination == 100) R.drawable.etb_100_front else R.drawable.etb_200_front
+                    Image(
+                        painter = painterResource(id = thumbRes),
+                        contentDescription = denomText,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(140.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .border(1.dp, colors.border, RoundedCornerShape(16.dp))
+                    )
+                }
 
                 DetailInfoRow(
                     label = if (isAm) "ሁኔታ" else "Result",
@@ -459,7 +502,8 @@ fun InspectionResultScreen(
                                     aiVerdictCounterfeit = !isGenuine && !isScanAgain,
                                     aiConfidence = result.confidence,
                                     timestamp = result.timestamp,
-                                    isAmharic = isAm
+                                    isAmharic = isAm,
+                                    imagePath = result.imagePath
                                 )
                                 val pdfFile = buildReportPdf(context, reportData)
                                 withContext(Dispatchers.Main) {

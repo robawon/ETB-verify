@@ -63,6 +63,7 @@ import com.example.domain.classifier.BanknoteClassifier
 import com.example.domain.model.ClassificationResult
 import com.example.domain.model.Denomination
 import com.example.domain.ocr.BanknoteSerialOcr
+import com.example.domain.storage.saveScanPhoto
 import com.example.presentation.components.BottomShieldNavigation
 import com.example.presentation.components.PermissionNotice
 import com.example.presentation.components.openAppSettings
@@ -213,7 +214,11 @@ fun ScannerScreen(
             } else {
                 ""
             }
-            val finalResult = classification.copy(serialNumber = extractedSerial)
+            val savedPhotoPath = saveScanPhoto(context, bitmap)
+            val finalResult = classification.copy(
+                serialNumber = extractedSerial,
+                imagePath = savedPhotoPath
+            )
 
             withContext(Dispatchers.Main) {
                 delay(350)

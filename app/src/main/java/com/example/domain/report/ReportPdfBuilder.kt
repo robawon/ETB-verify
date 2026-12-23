@@ -2,9 +2,13 @@ package com.example.domain.report
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
 import android.os.Build
@@ -17,6 +21,7 @@ import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.min
 
 /**
  * Data class containing report information required to generate the PDF document.
@@ -30,8 +35,24 @@ data class ReportData(
     val aiVerdictCounterfeit: Boolean?,
     val aiConfidence: Float?,
     val timestamp: Long,
-    val isAmharic: Boolean
+    val isAmharic: Boolean,
+    val imagePath: String = ""
 )
+
+private fun decodeSampledBitmapFromFile(path: String, reqMaxSide: Int): Bitmap? {
+    return try {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, options)
+        var inSampleSize = 1
+        while (options.outWidth / inSampleSize > reqMaxSide || options.outHeight / inSampleSize > reqMaxSide) {
+            inSampleSize *= 2
+        }
+        val decodeOptions = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
+        BitmapFactory.decodeFile(path, decodeOptions)
+    } catch (_: Exception) {
+        null
+    }
+}
 
 /**
  * Builds an A4 PDF report document from the provided ReportData and saves it to cache directory.
@@ -195,6 +216,42 @@ fun buildReportPdf(context: Context, data: ReportData): File {
         }, 28f + notesLayout.height.toFloat()))
     }
 
+    // Block: Scan Photo Section
+    var decodedPhoto: Bitmap? = null
+    if (data.imagePath.isNotBlank()) {
+        val imgFile = File(data.imagePath)
+        if (imgFile.exists()) {
+            val bitmap = decodeSampledBitmapFromFile(imgFile.absolutePath, 800)
+            if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+                decodedPhoto = bitmap
+                val maxWidth = 300f
+                val maxHeight = 200f
+                val scale = min(maxWidth / bitmap.width.toFloat(), maxHeight / bitmap.height.toFloat())
+                val drawW = bitmap.width * scale
+                val drawH = bitmap.height * scale
+                val captionText = if (data.isAmharic) "በፍተሻው ወቅት የተነሳ ፎቶ" else "Photo taken by the app during the scan"
+                val blockHeight = drawH + 46f
+                blocks.add(Block({ canvas, y ->
+                    var cy = y
+                    canvas.drawText(if (data.isAmharic) "የፍተሻ ፎቶ" else "Scan Photo", margin, cy, headingPaint)
+                    cy += 16f
+                    val srcRect = Rect(0, 0, bitmap.width, bitmap.height)
+                    val destRect = RectF(margin, cy, margin + drawW, cy + drawH)
+                    canvas.drawBitmap(bitmap, srcRect, destRect, null)
+                    val borderPaint = Paint().apply {
+                        style = Paint.Style.STROKE
+                        color = Color.GRAY
+                        strokeWidth = 1f
+                    }
+                    canvas.drawRect(destRect, borderPaint)
+                    val captionPaint = TextPaint(textPaint).apply { textSize = 9f; color = Color.GRAY }
+                    canvas.drawText(captionText, margin, cy + drawH + 14f, captionPaint)
+                    blockHeight
+                }, blockHeight + 10f))
+            }
+        }
+    }
+
     data class PageAssignment(val blockIndex: Int, val startY: Float)
     val pageAssignments = mutableListOf<MutableList<Block>>()
     var currentPageBlocks = mutableListOf<Block>()
@@ -251,9 +308,13 @@ fun buildReportPdf(context: Context, data: ReportData): File {
     }
 
     val outputStream = FileOutputStream(file)
-    pdfDocument.writeTo(outputStream)
-    pdfDocument.close()
-    outputStream.close()
+    try {
+        pdfDocument.writeTo(outputStream)
+    } finally {
+        pdfDocument.close()
+        outputStream.close()
+        decodedPhoto?.takeIf { !it.isRecycled }?.recycle()
+    }
 
     return file
 }

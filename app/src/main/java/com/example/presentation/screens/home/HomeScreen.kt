@@ -20,6 +20,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
@@ -39,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
+import coil.compose.AsyncImage
 import com.example.data.local.ScanRecordEntity
 import com.example.presentation.components.BottomShieldNavigation
 import com.example.presentation.components.BrandLogo
@@ -47,6 +50,7 @@ import com.example.presentation.localization.Loc
 import com.example.presentation.localization.LocalAppLanguage
 import com.example.presentation.screens.policy.PolicyCenterTab
 import com.example.ui.theme.*
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -814,19 +818,34 @@ private fun TransactionStyleScanRow(
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(RoundedCornerShape(12.dp))
-                .background(if (colors.isDark) iconBg else if (scan.isGenuine) colors.genuineBg else colors.suspectBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = if (scan.isGenuine) Icons.Outlined.ArrowDownward else Icons.Outlined.WarningAmber,
-                contentDescription = null,
-                tint = iconColor,
-                modifier = Modifier.size(20.dp)
+        val photoFile = remember(scan.imageUri) {
+            if (scan.imageUri.isNotBlank()) File(scan.imageUri).takeIf { it.exists() } else null
+        }
+        if (photoFile != null) {
+            AsyncImage(
+                model = photoFile,
+                contentDescription = "${scan.denomination} ETB scan photo",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .border(1.dp, colors.border, RoundedCornerShape(12.dp))
             )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(if (colors.isDark) iconBg else if (scan.isGenuine) colors.genuineBg else colors.suspectBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = if (scan.isGenuine) Icons.Outlined.ArrowDownward else Icons.Outlined.WarningAmber,
+                    contentDescription = null,
+                    tint = iconColor,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         }
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {

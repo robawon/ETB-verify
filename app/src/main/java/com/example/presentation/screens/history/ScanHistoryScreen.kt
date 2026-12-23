@@ -24,6 +24,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.ScanRecordEntity
 import com.example.presentation.components.GlowingAppBackground
@@ -32,6 +33,7 @@ import com.example.presentation.components.TopShieldBar
 import com.example.presentation.localization.Loc
 import com.example.presentation.localization.LocalAppLanguage
 import com.example.ui.theme.*
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -213,6 +215,9 @@ fun ScanHistoryScreen(
                     LazyColumn {
                         itemsIndexed(filteredScans, key = { _, scan -> scan.id }) { index, scan ->
                             val thumbRes = if (scan.denomination == 100) R.drawable.etb_100_front else R.drawable.etb_200_front
+                            val photoFile = remember(scan.imageUri) {
+                                if (scan.imageUri.isNotBlank()) File(scan.imageUri).takeIf { it.exists() } else null
+                            }
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
@@ -221,15 +226,27 @@ fun ScanHistoryScreen(
                                     .padding(horizontal = AppSpace.md, vertical = AppSpace.sm),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Image(
-                                    painter = painterResource(id = thumbRes),
-                                    contentDescription = "${scan.denomination} ETB",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(width = 64.dp, height = 40.dp)
-                                        .clip(AppRadius.smallShape)
-                                        .border(1.dp, colors.border, AppRadius.smallShape)
-                                )
+                                if (photoFile != null) {
+                                    AsyncImage(
+                                        model = photoFile,
+                                        contentDescription = "${scan.denomination} ETB scan photo",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 64.dp, height = 40.dp)
+                                            .clip(AppRadius.smallShape)
+                                            .border(1.dp, colors.border, AppRadius.smallShape)
+                                    )
+                                } else {
+                                    Image(
+                                        painter = painterResource(id = thumbRes),
+                                        contentDescription = "${scan.denomination} ETB",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(width = 64.dp, height = 40.dp)
+                                            .clip(AppRadius.smallShape)
+                                            .border(1.dp, colors.border, AppRadius.smallShape)
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(AppSpace.sm))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -289,6 +306,21 @@ fun ScanHistoryScreen(
                     StatusBadge(isGenuine = scan.isGenuine)
                 }
                 HorizontalDivider(color = colors.border, thickness = 1.dp)
+                val detailPhotoFile = remember(scan.imageUri) {
+                    if (scan.imageUri.isNotBlank()) File(scan.imageUri).takeIf { it.exists() } else null
+                }
+                if (detailPhotoFile != null) {
+                    AsyncImage(
+                        model = detailPhotoFile,
+                        contentDescription = if (isAm) "የተነሳው የብር ፎቶ" else "Captured banknote photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(180.dp)
+                            .clip(AppRadius.mediumShape)
+                            .border(1.dp, colors.border, AppRadius.mediumShape)
+                    )
+                }
                 Text(
                     text = "${if (isAm) "ተከታታይ ቁጥር" else "Serial"}: ${scan.serialNumber.ifBlank { if (isAm) "አልተገኘም" else "Not found" }}",
                     style = MaterialTheme.typography.bodyMedium.tabular(),
