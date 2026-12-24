@@ -1,39 +1,36 @@
 package com.example.presentation.screens.history
 
-import android.content.Intent
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.border
+import android.widget.Toast
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.*
+import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import coil.compose.AsyncImage
-import com.example.R
+import androidx.compose.ui.unit.sp
 import com.example.data.local.ScanRecordEntity
-import com.example.presentation.components.GlowingAppBackground
+import com.example.domain.report.buildScanHistoryPdf
+import com.example.domain.report.shareReportPdf
 import com.example.presentation.components.StatusBadge
 import com.example.presentation.components.TopShieldBar
-import com.example.presentation.localization.Loc
 import com.example.presentation.localization.LocalAppLanguage
 import com.example.ui.theme.*
-import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.*
 
@@ -45,233 +42,218 @@ fun ScanHistoryScreen(
     onBackClick: () -> Unit
 ) {
     val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val langManager = LocalAppLanguage.current
     val isAm = langManager.isAmharic()
-    val colors = ETBTheme.colors
 
     var searchQuery by remember { mutableStateOf("") }
     var selectedFilter by remember { mutableStateOf("All") }
     var selectedScanDetail by remember { mutableStateOf<ScanRecordEntity?>(null) }
+    var isExportingPdf by remember { mutableStateOf(false) }
 
     val filteredScans = remember(scans, searchQuery, selectedFilter) {
         scans.filter { scan ->
             val matchesQuery = scan.serialNumber.contains(searchQuery, ignoreCase = true) ||
-                scan.locationName.contains(searchQuery, ignoreCase = true) ||
-                scan.denomination.toString().contains(searchQuery)
+                    scan.locationName.contains(searchQuery, ignoreCase = true)
             val matchesFilter = when (selectedFilter) {
                 "Genuine" -> scan.isGenuine
-                "Suspect" -> !scan.isGenuine
+                "Counterfeit" -> !scan.isGenuine
                 else -> true
             }
             matchesQuery && matchesFilter
         }
     }
 
-    val dateFormat = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()) }
+    val dateFormat = remember { SimpleDateFormat("MMM dd, yyyy • HH:mm", Locale.getDefault()) }
 
-    GlowingAppBackground {
-        Scaffold(
-            topBar = {
-                TopShieldBar(
-                    title = Loc.scanHistory(isAm),
-                    // [AM-REVIEW]
-                    subtitle = if (isAm) "${scans.size} የተቀመጡ ፍተሻዎች" else "${scans.size} saved checks",
-                    showBack = true,
-                    onBackClick = onBackClick,
-                    actions = {
-                        IconButton(
-                            onClick = {
-                                val summary = buildString {
-                                    appendLine("ETB Verify — Scan History")
-                                    appendLine("Total: ${scans.size}")
-                                    appendLine("Genuine: ${scans.count { it.isGenuine }}")
-                                    appendLine("Suspect: ${scans.count { !it.isGenuine }}")
-                                    scans.take(15).forEach {
-                                        appendLine("- ${it.denomination} ETB | ${if (it.isGenuine) "Genuine" else "Suspect"} | ${it.serialNumber.ifBlank { "No serial" }}")
+    Scaffold(
+        topBar = {
+            TopShieldBar(
+                title = if (isAm) "የፍተሻ ማህደር" else "Scan History",
+                subtitle = "${scans.size} Signed Records",
+                showBack = true,
+                onBackClick = onBackClick,
+                actions = {
+                    val exportList = if (selectedFilter == "All" && searchQuery.isBlank()) scans else filteredScans
+                    IconButton(
+                        enabled = exportList.isNotEmpty() && !isExportingPdf,
+                        onClick = {
+                            scope.launch {
+                                isExportingPdf = true
+                                try {
+                                    val pdfFile = withContext(Dispatchers.IO) {
+                                        buildScanHistoryPdf(
+                                            context = context,
+                                            scans = exportList,
+                                            isAmharic = isAm
+                                        )
                                     }
-                                }
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, "ETB Verify Scan History")
-                                    putExtra(Intent.EXTRA_TEXT, summary)
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "Share Scan History"))
-                            },
-                            modifier = Modifier.testTag("export_audit_button")
-                        ) {
-                            Icon(Icons.Outlined.Share, contentDescription = "Share history", tint = colors.textPrimary)
-                        }
-                    }
-                )
-            },
-            containerColor = Color.Transparent
-        ) { paddingValues ->
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(paddingValues)
-                    .testTag("scan_history_content")
-            ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            // [AM-REVIEW]
-                            text = if (isAm) "በቁጥር ወይም ቦታ ይፈልጉ..." else "Search by serial, note, or place",
-                            color = colors.textSecondary
-                        )
-                    },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.textSecondary) },
-                    singleLine = true,
-                    shape = AppRadius.mediumShape,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = colors.card,
-                        unfocusedContainerColor = colors.card,
-                        focusedBorderColor = colors.textPrimary,
-                        unfocusedBorderColor = colors.border,
-                        focusedTextColor = colors.textPrimary,
-                        unfocusedTextColor = colors.textPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = AppSpace.md, vertical = AppSpace.sm)
-                        .testTag("history_search_input")
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = AppSpace.md, vertical = AppSpace.xxs),
-                    horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)
-                ) {
-                    val filters = listOf(
-                        "All" to (if (isAm) "ሁሉም" else "All"), // [AM-REVIEW]
-                        "Genuine" to Loc.genuine(isAm),
-                        "Suspect" to Loc.suspect(isAm)
-                    )
-                    filters.forEach { (key, label) ->
-                        val selected = selectedFilter == key
-                        Surface(
-                            shape = AppRadius.pillShape,
-                            color = if (selected) BrandLime else Color.Transparent,
-                            border = BorderStroke(1.dp, if (selected) BrandLime else colors.border),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .height(40.dp)
-                                .clip(AppRadius.pillShape)
-                                .clickable { selectedFilter = key }
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = AppSpace.md),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) BrandInk else colors.textPrimary,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                                    shareReportPdf(
+                                        context = context,
+                                        file = pdfFile,
+                                        chooserTitle = if (isAm) "የፍተሻ ማህደር PDF አጋራ" else "Share Scan History PDF"
                                     )
-                                )
+                                } catch (e: Exception) {
+                                    Toast.makeText(
+                                        context,
+                                        if (isAm) "PDF ማዘጋጀት አልተቻለም።" else "Could not create PDF export.",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                } finally {
+                                    isExportingPdf = false
+                                }
                             }
+                        },
+                        modifier = Modifier.testTag("export_audit_button")
+                    ) {
+                        if (isExportingPdf) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(20.dp),
+                                strokeWidth = 2.dp,
+                                color = EthioGreen
+                            )
+                        } else {
+                            Icon(
+                                Icons.Default.PictureAsPdf,
+                                contentDescription = if (isAm) "PDF ላክ" else "Export PDF summary",
+                                tint = if (exportList.isNotEmpty()) EthioGreen else MaterialTheme.colorScheme.outline
+                            )
                         }
                     }
                 }
+            )
+        },
+        containerColor = MaterialTheme.colorScheme.surface
+    ) { paddingValues ->
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(paddingValues)
+                .testTag("scan_history_content")
+        ) {
+            // Search field
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = { Text(if (isAm) "ተከታታይ ቁጥር ወይም ቦታ ይፈልጉ..." else "Search by serial or location...") },
+                leadingIcon = { Icon(Icons.Default.Search, contentDescription = null, tint = EthioGreen) },
+                shape = RoundedCornerShape(12.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = SurfaceContainerLowest,
+                    unfocusedContainerColor = SurfaceContainerLowest
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("history_search_input")
+            )
 
-                Spacer(modifier = Modifier.height(AppSpace.sm))
-                HorizontalDivider(color = colors.border, thickness = 1.dp)
-
-                if (filteredScans.isEmpty()) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
+            // Filter Chips
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                listOf("All", "Genuine", "Counterfeit").forEach { filter ->
+                    val isSel = selectedFilter == filter
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isSel) EthioGreen else SurfaceContainerLow,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { selectedFilter = filter }
                     ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(AppSpace.xs),
-                            modifier = Modifier.padding(AppSpace.xl)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.History,
-                                contentDescription = null,
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Text(
-                                // [AM-REVIEW]
-                                text = if (isAm) "ምንም የተቀመጠ ፍተሻ የለም" else "No matching checks",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                // [AM-REVIEW]
-                                text = if (isAm) "ሌላ ማጣሪያ ይሞክሩ ወይም አዲስ ብር ይፈትሹ።" else "Try another filter or scan a new note.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textSecondary
-                            )
-                        }
+                        Text(
+                            text = filter,
+                            color = if (isSel) Color.White else MaterialTheme.colorScheme.onSurface,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
                     }
-                } else {
-                    LazyColumn {
-                        itemsIndexed(filteredScans, key = { _, scan -> scan.id }) { index, scan ->
-                            val thumbRes = if (scan.denomination == 100) R.drawable.etb_100_front else R.drawable.etb_200_front
-                            val photoFile = remember(scan.imageUri) {
-                                if (scan.imageUri.isNotBlank()) File(scan.imageUri).takeIf { it.exists() } else null
-                            }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            if (filteredScans.isEmpty()) {
+                Box(
+                    modifier = Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(Icons.Default.FindInPage, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(48.dp))
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text("No matching audit logs found", color = MaterialTheme.colorScheme.outline, fontSize = 14.sp)
+                    }
+                }
+            } else {
+                LazyColumn(
+                    modifier = Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    items(filteredScans, key = { it.id }) { scan ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = SurfaceContainerLowest,
+                            border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainerHighest),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { selectedScanDetail = scan }
+                                .testTag("history_item_${scan.id}")
+                        ) {
                             Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .clickable { selectedScanDetail = scan }
-                                    .padding(horizontal = AppSpace.md, vertical = AppSpace.sm),
+                                modifier = Modifier.padding(14.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (photoFile != null) {
-                                    AsyncImage(
-                                        model = photoFile,
-                                        contentDescription = "${scan.denomination} ETB scan photo",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(width = 64.dp, height = 40.dp)
-                                            .clip(AppRadius.smallShape)
-                                            .border(1.dp, colors.border, AppRadius.smallShape)
-                                    )
-                                } else {
-                                    Image(
-                                        painter = painterResource(id = thumbRes),
-                                        contentDescription = "${scan.denomination} ETB",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(width = 64.dp, height = 40.dp)
-                                            .clip(AppRadius.smallShape)
-                                            .border(1.dp, colors.border, AppRadius.smallShape)
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (scan.isGenuine) Color(0xFFE8F5E9) else Color(0xFFFFEBEE)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        "${scan.denomination}",
+                                        fontWeight = FontWeight.ExtraBold,
+                                        fontSize = 15.sp,
+                                        color = if (scan.isGenuine) EthioGreen else EthioRed
                                     )
                                 }
-                                Spacer(modifier = Modifier.width(AppSpace.sm))
+
+                                Spacer(modifier = Modifier.width(12.dp))
+
                                 Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Text(
+                                            text = "${scan.denomination} ETB",
+                                            fontWeight = FontWeight.Bold,
+                                            fontSize = 14.sp
+                                        )
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "#${scan.serialNumber}",
+                                            fontSize = 12.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.outline
+                                        )
+                                    }
+
+                                    Spacer(modifier = Modifier.height(2.dp))
+
                                     Text(
-                                        text = if (isAm) "${scan.denomination} ብር" else "${scan.denomination} ETB",
-                                        style = MaterialTheme.typography.titleSmall.tabular(),
-                                        color = colors.textPrimary
-                                    )
-                                    Text(
-                                        text = dateFormat.format(Date(scan.timestamp)),
-                                        style = MaterialTheme.typography.bodySmall.tabular(),
-                                        color = colors.textSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                        text = "${scan.locationName} • ${dateFormat.format(Date(scan.timestamp))}",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                StatusBadge(isGenuine = scan.isGenuine)
-                            }
-                            if (index < filteredScans.lastIndex) {
-                                HorizontalDivider(
-                                    color = colors.border,
-                                    thickness = 1.dp,
-                                    modifier = Modifier.padding(horizontal = AppSpace.md)
+
+                                StatusBadge(
+                                    isGenuine = scan.isGenuine,
+                                    textOverride = if (scan.isGenuine) "${(scan.confidence * 100).toInt()}% OK" else "FAKE"
                                 )
-                            } else {
-                                HorizontalDivider(color = colors.border, thickness = 1.dp)
                             }
                         }
                     }
@@ -280,18 +262,16 @@ fun ScanHistoryScreen(
         }
     }
 
+    // Detail Bottom Sheet
     selectedScanDetail?.let { scan ->
         ModalBottomSheet(
             onDismissRequest = { selectedScanDetail = null },
-            containerColor = colors.card,
-            shape = RoundedCornerShape(topStart = AppRadius.lg, topEnd = AppRadius.lg)
+            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp)
         ) {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = AppSpace.md)
-                    .padding(bottom = AppSpace.xl),
-                verticalArrangement = Arrangement.spacedBy(AppSpace.sm)
+                    .padding(20.dp)
             ) {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
@@ -299,61 +279,59 @@ fun ScanHistoryScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = if (isAm) "${scan.denomination} ብር" else "${scan.denomination} ETB",
-                        style = MaterialTheme.typography.titleLarge.tabular(),
-                        color = colors.textPrimary
+                        text = "Audit Record #${scan.id}",
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 16.sp
                     )
                     StatusBadge(isGenuine = scan.isGenuine)
                 }
-                HorizontalDivider(color = colors.border, thickness = 1.dp)
-                val detailPhotoFile = remember(scan.imageUri) {
-                    if (scan.imageUri.isNotBlank()) File(scan.imageUri).takeIf { it.exists() } else null
-                }
-                if (detailPhotoFile != null) {
-                    AsyncImage(
-                        model = detailPhotoFile,
-                        contentDescription = if (isAm) "የተነሳው የብር ፎቶ" else "Captured banknote photo",
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(180.dp)
-                            .clip(AppRadius.mediumShape)
-                            .border(1.dp, colors.border, AppRadius.mediumShape)
-                    )
-                }
-                Text(
-                    text = "${if (isAm) "ተከታታይ ቁጥር" else "Serial"}: ${scan.serialNumber.ifBlank { if (isAm) "አልተገኘም" else "Not found" }}",
-                    style = MaterialTheme.typography.bodyMedium.tabular(),
-                    color = colors.textPrimary
-                )
-                Text(
-                    text = "${if (isAm) "ሰዓት" else "Time"}: ${dateFormat.format(Date(scan.timestamp))}",
-                    style = MaterialTheme.typography.bodyMedium.tabular(),
-                    color = colors.textSecondary
-                )
-                if (scan.defectsSummary.isNotBlank()) {
-                    Text(
-                        text = scan.defectsSummary,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.textSecondary
-                    )
-                }
-                Spacer(modifier = Modifier.height(AppSpace.xs))
-                OutlinedButton(
-                    onClick = {
-                        onDeleteScan(scan.id)
-                        selectedScanDetail = null
-                    },
-                    border = BorderStroke(1.dp, colors.suspectBorder),
-                    shape = AppRadius.mediumShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = SurfaceContainerLow,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Icon(Icons.Outlined.Delete, contentDescription = null, tint = colors.suspectFg)
-                    Spacer(modifier = Modifier.width(AppSpace.xs))
-                    // [AM-REVIEW]
-                    Text(if (isAm) "ሰርዝ" else "Delete check", color = colors.suspectFg, style = MaterialTheme.typography.labelLarge)
+                    Column(modifier = Modifier.padding(12.dp)) {
+                        Text("Denomination: ${scan.denomination} ETB", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        Text("Serial Number: ${scan.serialNumber}", fontSize = 12.sp)
+                        Text("Confidence Score: ${(scan.confidence * 100).toInt()}%", fontSize = 12.sp)
+                        Text("Inspection Location: ${scan.locationName}", fontSize = 12.sp)
+                        Text("Timestamp: ${dateFormat.format(Date(scan.timestamp))}", fontSize = 12.sp)
+                        if (scan.defectsSummary.isNotBlank()) {
+                            Spacer(modifier = Modifier.height(4.dp))
+                            Text("Defects: ${scan.defectsSummary}", color = EthioRed, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    OutlinedButton(
+                        onClick = {
+                            onDeleteScan(scan.id)
+                            selectedScanDetail = null
+                        },
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = EthioRed),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Icon(Icons.Default.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Delete Log")
+                    }
+
+                    Button(
+                        onClick = { selectedScanDetail = null },
+                        colors = ButtonDefaults.buttonColors(containerColor = EthioGreen),
+                        modifier = Modifier.weight(1f)
+                    ) {
+                        Text("Dismiss", color = Color.White)
+                    }
                 }
             }
         }
