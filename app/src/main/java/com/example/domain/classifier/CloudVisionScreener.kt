@@ -25,7 +25,7 @@ private const val TAG = "CloudVisionScreener"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val MAX_IMAGE_DIMENSION_PX = 1024
-private const val MIN_SCREENING_CONFIDENCE = 0.72f
+private const val MIN_SCREENING_CONFIDENCE = 0.55f
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -88,10 +88,16 @@ class CloudVisionScreener {
 
     private val systemPrompt = content {
         text(
-            "You are a conservative visual screening helper for Ethiopian Birr (ETB) banknotes (primarily 100 and 200 ETB, 2020 series). " +
-                "Because a standard phone photo cannot verify physical security features like raised intaglio ink, paper texture, UV fluorescence, or magnetic ink, " +
-                "never claim forensic certainty. If the image is not clearly a banknote, or is blurry, dark, glared, cropped, or ambiguous, return verdict='uncertain' and lightingIssue=true. " +
-                "Always state observations neutrally as preliminary visual screening cues."
+            "You are a conservative visual screening helper for Ethiopian Birr (ETB) banknotes, specifically the 2020/2023 National Bank of Ethiopia 100 ETB and 200 ETB series. " +
+                "Known visual layout references: " +
+                "(1) 100 ETB (blue palette): Fasil Ghebbi castle and Aksum obelisk motif, roaring lion watermark area, segmented red/orange/gold metallic windowed security thread, 'ONE HUNDRED BIRR' / 'መቶ ብር', sharp guilloche borders, and crisp serial numbers on opposite edges. " +
+                "(2) 200 ETB (purple/magenta palette): dove carrying an olive branch, green-to-gold shifting outline map of Ethiopia, segmented green metallic windowed security thread, 'TWO HUNDRED BIRR' / 'ሁለት መቶ ብር', sharp guilloche borders, and crisp serial numbers. " +
+                "Check carefully for visual counterfeit red flags: mirrored or reversed text/numbers (backwards lettering), flat/printed-on or missing metallic windowed security thread, washed-out/incorrect paper tint or color shifts (especially a bluish/cyan/grey wash on a 200 ETB note instead of crisp off-white and purple-magenta ink), dull or flat-looking green Ethiopia map patch, photocopy halftone dots or uneven ink bleed, softened/fuzzy fine guilloche lines or smudged dove/castle micro-details, distorted/altered serial typography, misaligned borders, or heavy digital/screen moiré artifacts. " +
+                "Ordinary smartphone photos taken in decent light cannot verify raised intaglio ink, UV fluorescence, or magnetic ink, so always note this as a preliminary visual screening aid — never claim official bank proof. " +
+                "If ANY clear counterfeit red flag appears (including a blue/washed-out tint, dull ink, blurry fine lines, mirrored text, or flat security thread — even if the dove/castle layout and serial numbers look right), return verdict='suspect'. " +
+                "Return verdict='likely_genuine' ONLY when the paper tone, purple/blue palette, metallic thread, fine guilloche sharpness, artwork, and numerals all look crisp and consistent with a genuine note with no counterfeit anomalies. " +
+                "For lower-resolution, compressed, dim, or rotated photos, still give your best conservative preliminary verdict whenever key features remain recognizable — simply lower confidence and mention image quality in concerns. " +
+                "Only return verdict='uncertain' with lightingIssue=true if the image is not an ETB banknote or is genuinely unreadable."
         )
     }
 
@@ -161,19 +167,22 @@ class CloudVisionScreener {
         bitmap: Bitmap,
         targetDenomination: Int = 0
     ): ClassificationResult {
-        val scaledBitmap = resizeForScreening(bitmap)
+        val enhancedBitmap = ImagePreprocessor.enhanceLowQualityBitmap(bitmap, stretchLowContrast = false)
+        val scaledBitmap = resizeForScreening(enhancedBitmap)
         val denomHint = if (targetDenomination in listOf(100, 200)) {
             "The user selected $targetDenomination ETB as the expected denomination."
         } else {
-            "Identify whether this is a 100 ETB or 200 ETB note if visible."
+            "Auto-detect whether this is a 100 ETB or 200 ETB note from the image."
         }
 
         val prompt = content {
             image(scaledBitmap)
             text(
-                "Perform a preliminary visual screening of this Ethiopian Birr banknote photo. $denomHint " +
-                    "Check overall layout, denomination numerals, color palette, print clarity, and any obvious visible anomalies. " +
-                    "Be conservative: if unsure or image quality is weak, return verdict='uncertain'."
+                "Perform a preliminary visual screening of this Ethiopian Birr banknote photo (note may be low-resolution, compressed, dim, creased, rotated, or mirrored — inspect text orientation carefully!). $denomHint " +
+                    "Check: (1) denomination numerals & color palette (100 ETB blue vs 200 ETB purple/magenta), (2) text/serial orientation (flag mirrored/reversed text immediately as suspect), " +
+                    "(3) windowed metallic security thread (missing, flat printed-on, or misaligned), (4) print sharpness & paper texture (photocopy blur, ink bleed, washed-out hues, blotches), " +
+                    "(5) artwork details (castle/obelisk/lion on 100 ETB; dove/Ethiopia map on 200 ETB). " +
+                    "Note any photo quality limits in concerns, and list concrete visual observations in visibleChecks."
             )
         }
 
@@ -208,6 +217,13 @@ class CloudVisionScreener {
                 reason = "Cloud AI screening unavailable (${e.localizedMessage ?: "network or access error"}). Check the note by hand.",
                 denomination = targetDenomination
             )
+        } finally {
+            if (scaledBitmap !== enhancedBitmap && scaledBitmap !== bitmap && !scaledBitmap.isRecycled) {
+                scaledBitmap.recycle()
+            }
+            if (enhancedBitmap !== bitmap && !enhancedBitmap.isRecycled) {
+                enhancedBitmap.recycle()
+            }
         }
     }
 
@@ -241,7 +257,7 @@ class CloudVisionScreener {
             }
         }
 
-        if (lightingIssue || verdict == "uncertain" || confidence < MIN_SCREENING_CONFIDENCE) {
+        if (lightingIssue || verdict == "uncertain" || confidence < MIN_SCREENING_CONFIDENCE || denom !in listOf(100, 200)) {
             val uncertainMsg = summary.ifBlank {
                 "Photo quality or visual evidence wasn't clear enough for preliminary screening. Place the note flat in good light and try again."
             }
@@ -262,7 +278,7 @@ class CloudVisionScreener {
         }
 
         val isLikelyGenuine = verdict == "likely_genuine"
-        val denomSuffix = if (denom == 100) "100" else "200"
+        val denomSuffix = denom.toString()
         val mappedLabel = if (isLikelyGenuine) "genuine_${denomSuffix}_etb" else "counterfeit_${denomSuffix}_etb"
 
         return ClassificationResult(

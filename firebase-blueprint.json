@@ -1,83 +1,261 @@
 {
-  "project": {
-    "name": "ETB verify",
-    "packageName": "com.etbverify.rbtvwq",
-    "plan": "spark",
-    "database": "(default)"
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Authenticated user profile document created on sign-in.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Authenticated Firebase user UID matching the document ID."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "User display name (1..120 chars)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": ["userId", "displayName", "createdAt", "updatedAt"]
+    },
+    "CloudScanRecord": {
+      "title": "CloudScanRecord",
+      "description": "Private banknote scan record synced under the owning user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Owner UID matching parent path segment and auth.uid."
+        },
+        "denomination": {
+          "type": "integer",
+          "enum": [0, 10, 50, 100, 200],
+          "description": "Detected ETB denomination (0 if unknown)."
+        },
+        "genuine": {
+          "type": "boolean",
+          "description": "Whether the banknote passed screening."
+        },
+        "confidence": {
+          "type": "number",
+          "description": "Model confidence score between 0.0 and 1.0."
+        },
+        "serialNumber": {
+          "type": "string",
+          "description": "OCR or manually entered serial number (0..64 chars)."
+        },
+        "latitude": {
+          "type": "number",
+          "description": "Scan latitude (-90..90)."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Scan longitude (-180..180)."
+        },
+        "locationName": {
+          "type": "string",
+          "description": "Human-readable location label (0..160 chars)."
+        },
+        "defectsSummary": {
+          "type": "string",
+          "description": "Summary of detected anomalies (0..500 chars)."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional user notes (0..1000 chars)."
+        },
+        "localPhotoPath": {
+          "type": "string",
+          "description": "Optional device-local photo path (1..512 chars), omitted when absent."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "denomination",
+        "genuine",
+        "confidence",
+        "serialNumber",
+        "latitude",
+        "longitude",
+        "locationName",
+        "defectsSummary",
+        "notes",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudIncidentReport": {
+      "title": "CloudIncidentReport",
+      "description": "Private counterfeit incident report owned by the submitting user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Reporter UID matching auth.uid."
+        },
+        "denomination": {
+          "type": "integer",
+          "enum": [10, 50, 100, 200],
+          "description": "Reported ETB denomination."
+        },
+        "serialNumber": {
+          "type": "string",
+          "description": "Serial number of suspect note (0..64 chars)."
+        },
+        "riskLevel": {
+          "type": "string",
+          "enum": ["LOW", "MEDIUM", "HIGH"],
+          "description": "Risk level classification."
+        },
+        "subCity": {
+          "type": "string",
+          "description": "Sub-city or area name (1..120 chars)."
+        },
+        "latitude": {
+          "type": "number",
+          "description": "Report latitude (-90..90)."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Report longitude (-180..180)."
+        },
+        "notes": {
+          "type": "string",
+          "description": "Private report notes (0..1500 chars)."
+        },
+        "anonymous": {
+          "type": "boolean",
+          "description": "Whether reporter requested anonymity."
+        },
+        "dispatched": {
+          "type": "boolean",
+          "description": "Whether report was dispatched with community alert."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "denomination",
+        "serialNumber",
+        "riskLevel",
+        "subCity",
+        "latitude",
+        "longitude",
+        "notes",
+        "anonymous",
+        "dispatched",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SharedAlertRecord": {
+      "title": "SharedAlertRecord",
+      "description": "Anonymized community counterfeit alert readable by signed-in users.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Author UID matching auth.uid (used for delete ownership)."
+        },
+        "visibility": {
+          "type": "string",
+          "enum": ["COMMUNITY"],
+          "description": "Visibility scope; must be COMMUNITY."
+        },
+        "denomination": {
+          "type": "integer",
+          "enum": [10, 50, 100, 200],
+          "description": "Alert ETB denomination."
+        },
+        "serialNumber": {
+          "type": "string",
+          "description": "Suspect serial number (0..64 chars)."
+        },
+        "subCity": {
+          "type": "string",
+          "description": "Sub-city or area name (1..120 chars)."
+        },
+        "riskLevel": {
+          "type": "string",
+          "enum": ["LOW", "MEDIUM", "HIGH"],
+          "description": "Risk level classification."
+        },
+        "latitude": {
+          "type": "number",
+          "description": "Alert latitude (-90..90)."
+        },
+        "longitude": {
+          "type": "number",
+          "description": "Alert longitude (-180..180)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp written via FieldValue.serverTimestamp()."
+        }
+      },
+      "required": [
+        "userId",
+        "visibility",
+        "denomination",
+        "serialNumber",
+        "subCity",
+        "riskLevel",
+        "latitude",
+        "longitude",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
   },
-  "collections": {
-    "offices": {
-      "description": "Bank branches and city admin offices created exclusively by the project owner in Firebase Console.",
-      "fields": {
-        "name": "string (1..120)",
-        "type": "enum: bank | city_admin",
-        "city": "string (1..80)",
-        "active": "boolean",
-        "createdAt": "timestamp"
-      }
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user profile documents owned strictly by userId."
     },
-    "users": {
-      "description": "Staff and manager profiles. Self-registration is forced to level=staff, status=pending. Same-office approved manager approves/rejects/disables staff.",
-      "fields": {
-        "uid": "string (== doc id == auth.uid)",
-        "email": "string (3..254)",
-        "displayName": "string (1..120)",
-        "role": "enum: bank | city_admin",
-        "level": "enum: staff | manager",
-        "officeId": "string (active office matching role)",
-        "status": "enum: pending | approved | rejected | disabled",
-        "createdAt": "timestamp (== request.time)",
-        "updatedAt": "timestamp (== request.time)"
-      }
+    "/users/{userId}/scans/{scanId}": {
+      "schema": { "$ref": "#/entities/CloudScanRecord" },
+      "description": "Private banknote scan records scoped under the owning user."
     },
-    "reports": {
-      "description": "Counterfeit reports submitted by signed-in users (including anonymous public users). Requires atomic reportRateLimits write naming the reportId.",
-      "fields": {
-        "reporterUid": "string (== auth.uid)",
-        "denomination": "number (10 | 50 | 100 | 200)",
-        "serialNumber": "string (0..64)",
-        "confidence": "number (0..1)",
-        "locationText": "string (1..300)",
-        "latitude": "number optional (-90..90)",
-        "longitude": "number optional (-180..180)",
-        "notes": "string optional (0..1000)",
-        "bankOfficeId": "string (active bank office)",
-        "cityOfficeId": "string (active city_admin office)",
-        "status": "enum: submitted | bank_verified | investigating | closed",
-        "bankDecision": "enum optional: counterfeit | genuine",
-        "bankNotes": "string optional (0..1000)",
-        "bankUpdatedByUid": "string optional",
-        "cityNotes": "string optional (0..1000)",
-        "cityUpdatedByUid": "string optional",
-        "scannedAt": "timestamp (<= request.time)",
-        "createdAt": "timestamp (== request.time)",
-        "updatedAt": "timestamp (== request.time)"
-      }
+    "/incident_reports/{reportId}": {
+      "schema": { "$ref": "#/entities/CloudIncidentReport" },
+      "description": "Private counterfeit incident reports readable/deletable only by their owner."
     },
-    "reportRateLimits": {
-      "description": "Per-UID cooldown guard enforcing 1 report per 60 seconds and binding lastReportId to the report created in the same batch.",
-      "fields": {
-        "lastReportId": "string (1..150, must exist after batch)",
-        "lastReportAt": "timestamp (== request.time)"
-      }
-    },
-    "alerts": {
-      "description": "Public counterfeit alerts published by approved city_admin users for their cityOfficeId.",
-      "fields": {
-        "title": "string (1..140)",
-        "titleAm": "string optional (0..140)",
-        "message": "string (1..1000)",
-        "messageAm": "string optional (0..1000)",
-        "cityOfficeId": "string (matching city_admin officeId)",
-        "city": "string (1..80)",
-        "severity": "enum: low | medium | high | critical",
-        "denomination": "number optional (10 | 50 | 100 | 200)",
-        "relatedSerial": "string optional (0..64)",
-        "active": "boolean",
-        "createdByUid": "string (== auth.uid)",
-        "createdAt": "timestamp (== request.time)",
-        "updatedAt": "timestamp (== request.time)"
-      }
+    "/shared_alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/SharedAlertRecord" },
+      "description": "Anonymized community alerts readable by signed-in users querying visibility == COMMUNITY."
     }
   }
 }

@@ -85,6 +85,7 @@ fun HomeScreen(
     genuineCount: Int,
     counterfeitCount: Int,
     liveHotspots: List<HotspotZone> = emptyList(),
+    isCloudEnabled: Boolean = false,
     userDisplayName: String? = null,
     onSignOut: () -> Unit = {},
     onNavigateToSettings: () -> Unit = {},
@@ -574,7 +575,7 @@ fun HomeScreen(
                                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                                     ) {
                                         Icon(
-                                            imageVector = Icons.Outlined.CloudDone,
+                                            imageVector = if (isCloudEnabled) Icons.Outlined.CloudDone else Icons.Outlined.Shield,
                                             contentDescription = null,
                                             tint = colors.genuineFg,
                                             modifier = Modifier.size(20.dp)
@@ -582,7 +583,11 @@ fun HomeScreen(
                                         Column {
                                             Text(
                                                 // [AM-REVIEW]
-                                                text = if (isAm) "የቀጥታ ማስጠንቀቂያዎች ዝግጁ" else "Live alerts active",
+                                                text = if (isCloudEnabled) {
+                                                    if (isAm) "የቀጥታ ማስጠንቀቂያዎች ዝግጁ" else "Live alerts active"
+                                                } else {
+                                                    if (isAm) "በስልክ ላይ ብቻ" else "On-device mode"
+                                                },
                                                 style = MaterialTheme.typography.titleSmall.copy(
                                                     fontWeight = FontWeight.SemiBold,
                                                     fontSize = 13.sp
@@ -592,7 +597,11 @@ fun HomeScreen(
                                             )
                                             Text(
                                                 // [AM-REVIEW]
-                                                text = if (isAm) "አሁን አዲስ ሪፖርት የለም" else "No active warnings yet",
+                                                text = if (isCloudEnabled) {
+                                                    if (isAm) "አሁን አዲስ ሪፖርት የለም" else "No active warnings yet"
+                                                } else {
+                                                    if (isAm) "መግባት አያስፈልግም" else "No sign-in required"
+                                                },
                                                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 11.sp),
                                                 color = colors.textSecondary,
                                                 maxLines = 1

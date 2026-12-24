@@ -37,6 +37,7 @@ import com.example.ui.theme.*
 @Composable
 fun AlertsScreen(
     liveHotspots: List<HotspotZone>,
+    isCloudEnabled: Boolean = false,
     isLoading: Boolean = false,
     errorMessage: String? = null,
     onNavigateToHome: () -> Unit,
@@ -98,7 +99,11 @@ fun AlertsScreen(
                         )
                         Text(
                             // [AM-REVIEW]
-                            text = if (isAm) "ዝርዝር ለማየት ማንኛውንም ማስጠንቀቂያ ይንኩ (የቀጥታ ማመሳሰል)" else "Select a warning for details. Live cloud sync.",
+                            text = if (isCloudEnabled) {
+                                if (isAm) "ዝርዝር ለማየት ማንኛውንም ማስጠንቀቂያ ይንኩ (የቀጥታ ማመሳሰል)" else "Select a warning for details. Live cloud sync."
+                            } else {
+                                if (isAm) "የቀጥታ ማስጠንቀቂያዎች መግባት ይፈልጋሉ። ተከታታይ ቁጥር ከታች ማረጋገጥ ይችላሉ።" else "Shared alerts are off without sign-in. Manual serial lookup works locally."
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.textSecondary
                         )
@@ -195,13 +200,21 @@ fun AlertsScreen(
                             )
                             Text(
                                 // [AM-REVIEW]
-                                text = if (isAm) "ምንም የቀጥታ ማስጠንቀቂያ የለም" else "No live warnings yet",
+                                text = if (isCloudEnabled) {
+                                    if (isAm) "ምንም የቀጥታ ማስጠንቀቂያ የለም" else "No live warnings yet"
+                                } else {
+                                    if (isAm) "የማህበረሰብ ማስጠንቀቂያዎች ዝግ ናቸው" else "Community alerts offline"
+                                },
                                 style = MaterialTheme.typography.titleMedium,
                                 color = colors.textPrimary
                             )
                             Text(
                                 // [AM-REVIEW]
-                                text = if (isAm) "ሪፖርት ሲላክ እዚህ ወዲያው ይታያል።" else "Community counterfeit reports will appear here in real time.",
+                                text = if (isCloudEnabled) {
+                                    if (isAm) "ሪፖርት ሲላክ እዚህ ወዲያው ይታያል።" else "Community counterfeit reports will appear here in real time."
+                                } else {
+                                    if (isAm) "መግባት ስለተሰናከለ የጋራ ማስጠንቀቂያዎች አይጫኑም። ፍተሻዎችዎ በስልክዎ ላይ ይቀመጣሉ።" else "Sign-in is disabled, so shared warnings aren't loaded. Your scans and serial lookup stay on this device."
+                                },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.textSecondary
                             )

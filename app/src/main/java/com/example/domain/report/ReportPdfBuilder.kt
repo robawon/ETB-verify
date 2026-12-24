@@ -7,24 +7,21 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.Paint
-import android.graphics.Path
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.graphics.pdf.PdfDocument
-import android.net.Uri
 import android.os.Build
 import android.text.Layout
 import android.text.StaticLayout
 import android.text.TextPaint
 import androidx.core.content.FileProvider
-import com.example.R
-import com.example.data.local.ScanRecordEntity
 import java.io.File
 import java.io.FileOutputStream
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.min
 
 /**
  * Data class containing report information required to generate the PDF document.
@@ -38,8 +35,24 @@ data class ReportData(
     val aiVerdictCounterfeit: Boolean?,
     val aiConfidence: Float?,
     val timestamp: Long,
-    val isAmharic: Boolean
+    val isAmharic: Boolean,
+    val imagePath: String = ""
 )
+
+private fun decodeSampledBitmapFromFile(path: String, reqMaxSide: Int): Bitmap? {
+    return try {
+        val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeFile(path, options)
+        var inSampleSize = 1
+        while (options.outWidth / inSampleSize > reqMaxSide || options.outHeight / inSampleSize > reqMaxSide) {
+            inSampleSize *= 2
+        }
+        val decodeOptions = BitmapFactory.Options().apply { this.inSampleSize = inSampleSize }
+        BitmapFactory.decodeFile(path, decodeOptions)
+    } catch (_: Exception) {
+        null
+    }
+}
 
 /**
  * Builds an A4 PDF report document from the provided ReportData and saves it to cache directory.
@@ -203,6 +216,42 @@ fun buildReportPdf(context: Context, data: ReportData): File {
         }, 28f + notesLayout.height.toFloat()))
     }
 
+    // Block: Scan Photo Section
+    var decodedPhoto: Bitmap? = null
+    if (data.imagePath.isNotBlank()) {
+        val imgFile = File(data.imagePath)
+        if (imgFile.exists()) {
+            val bitmap = decodeSampledBitmapFromFile(imgFile.absolutePath, 800)
+            if (bitmap != null && bitmap.width > 0 && bitmap.height > 0) {
+                decodedPhoto = bitmap
+                val maxWidth = 300f
+                val maxHeight = 200f
+                val scale = min(maxWidth / bitmap.width.toFloat(), maxHeight / bitmap.height.toFloat())
+                val drawW = bitmap.width * scale
+                val drawH = bitmap.height * scale
+                val captionText = if (data.isAmharic) "በፍተሻው ወቅት የተነሳ ፎቶ" else "Photo taken by the app during the scan"
+                val blockHeight = drawH + 46f
+                blocks.add(Block({ canvas, y ->
+                    var cy = y
+                    canvas.drawText(if (data.isAmharic) "የፍተሻ ፎቶ" else "Scan Photo", margin, cy, headingPaint)
+                    cy += 16f
+                    val srcRect = Rect(0, 0, bitmap.width, bitmap.height)
+                    val destRect = RectF(margin, cy, margin + drawW, cy + drawH)
+                    canvas.drawBitmap(bitmap, srcRect, destRect, null)
+                    val borderPaint = Paint().apply {
+                        style = Paint.Style.STROKE
+                        color = Color.GRAY
+                        strokeWidth = 1f
+                    }
+                    canvas.drawRect(destRect, borderPaint)
+                    val captionPaint = TextPaint(textPaint).apply { textSize = 9f; color = Color.GRAY }
+                    canvas.drawText(captionText, margin, cy + drawH + 14f, captionPaint)
+                    blockHeight
+                }, blockHeight + 10f))
+            }
+        }
+    }
+
     data class PageAssignment(val blockIndex: Int, val startY: Float)
     val pageAssignments = mutableListOf<MutableList<Block>>()
     var currentPageBlocks = mutableListOf<Block>()
@@ -259,426 +308,21 @@ fun buildReportPdf(context: Context, data: ReportData): File {
     }
 
     val outputStream = FileOutputStream(file)
-    pdfDocument.writeTo(outputStream)
-    pdfDocument.close()
-    outputStream.close()
-
-    return file
-}
-
-/**
- * Builds a clean multi-page A4 PDF summary of scan history records with banknote thumbnails.
- */
-fun buildScanHistoryPdf(
-    context: Context,
-    scans: List<ScanRecordEntity>,
-    isAmharic: Boolean
-): File {
-    val reportsDir = File(context.cacheDir, "reports")
-    if (!reportsDir.exists()) {
-        reportsDir.mkdirs()
-    }
-
-    val now = System.currentTimeMillis()
-    val timeStr = SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(Date(now))
-    val file = File(reportsDir, "ETB-Scan-History-$timeStr.pdf")
-
-    val pageWidth = 595
-    val pageHeight = 842
-    val margin = 36f
-    val printableWidth = pageWidth - (margin * 2)
-    val footerReservedHeight = 52f
-    val maxContentY = pageHeight - margin - footerReservedHeight
-
-    val headerBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#004D1A") }
-    val titlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 18f
-        color = Color.WHITE
-        typeface = Typeface.DEFAULT_BOLD
-    }
-    val subtitlePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 10.5f
-        color = Color.parseColor("#DCEFE0")
-    }
-    val kpiLabelPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 9.5f
-        color = Color.parseColor("#4B5563")
-    }
-    val kpiValuePaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 16f
-        typeface = Typeface.DEFAULT_BOLD
-    }
-    val bodyPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 10f
-        color = Color.parseColor("#111827")
-    }
-    val boldPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 11f
-        color = Color.parseColor("#111827")
-        typeface = Typeface.DEFAULT_BOLD
-    }
-    val mutedPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 9f
-        color = Color.parseColor("#6B7280")
-    }
-    val defectPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 8.5f
-        color = Color.parseColor("#B91C1C")
-    }
-    val cardFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#F9FAFB") }
-    val cardStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = Color.parseColor("#E5E7EB")
-        style = Paint.Style.STROKE
-        strokeWidth = 1f
-    }
-    val thumbBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.parseColor("#E5E7EB") }
-    val badgePaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    val badgeTextPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 8.5f
-        color = Color.WHITE
-        typeface = Typeface.DEFAULT_BOLD
-    }
-    val footerPaint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply {
-        textSize = 8.5f
-        color = Color.GRAY
-    }
-
-    val rowDateFmt = SimpleDateFormat("MMM dd, yyyy • HH:mm", Locale.getDefault())
-    val generatedStr = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US).format(Date(now))
-    val totalScans = scans.size
-    val genuineCount = scans.count { it.isGenuine }
-    val counterfeitCount = totalScans - genuineCount
-
-    val titleText = if (isAmharic) "የፍተሻ ማህደር ማጠቃለያ" else "Scan History Summary"
-    val subText = if (isAmharic) {
-        "ETB verify • የተዘጋጀው: $generatedStr"
-    } else {
-        "ETB verify • Generated $generatedStr"
-    }
-    val footerMessage = if (isAmharic) {
-        "በ ETB verify የተዘጋጀ የፍተሻ ማጠቃለያ። ይህ የክትትል ውጤት እንጂ የፎረንሲክ ማረጋገጫ አይደለም።"
-    } else {
-        "Generated by ETB verify. This is a screening summary, not a forensic confirmation. Verify suspicious notes with NBE or police."
-    }
-
-    data class RowPlan(
-        val scan: ScanRecordEntity,
-        val defectLayout: StaticLayout?,
-        val height: Float
-    )
-
-    val textAreaWidth = (printableWidth - 16f - 76f - 10f).toInt().coerceAtLeast(160)
-    val rowPlans = scans.map { scan ->
-        val defectLayout = if (scan.defectsSummary.isNotBlank()) {
-            buildStaticLayout(
-                text = (if (isAmharic) "ጉድለቶች: " else "Defects: ") + scan.defectsSummary,
-                paint = defectPaint,
-                width = textAreaWidth
-            )
-        } else {
-            null
-        }
-        val baseHeight = 64f
-        val extraHeight = defectLayout?.let { it.height + 6f } ?: 0f
-        RowPlan(scan = scan, defectLayout = defectLayout, height = maxOf(baseHeight, 56f + extraHeight))
-    }
-
-    val headerHeight = 132f
-    val rowSpacing = 8f
-
-    val pages = mutableListOf<List<RowPlan>>()
-    if (rowPlans.isEmpty()) {
-        pages.add(emptyList())
-    } else {
-        var idx = 0
-        var isFirstPage = true
-        while (idx < rowPlans.size) {
-            var y = if (isFirstPage) margin + headerHeight else margin + 28f
-            val pageRows = mutableListOf<RowPlan>()
-            while (idx < rowPlans.size) {
-                val plan = rowPlans[idx]
-                if (pageRows.isNotEmpty() && y + plan.height > maxContentY) break
-                pageRows.add(plan)
-                y += plan.height + rowSpacing
-                idx++
-            }
-            pages.add(pageRows)
-            isFirstPage = false
-        }
-    }
-
-    val totalPages = pages.size
-    val pdfDocument = PdfDocument()
-
-    val specimenCache = mutableMapOf<Int, Bitmap?>()
     try {
-        for ((pageIdx, pageRows) in pages.withIndex()) {
-            val pageInfo = PdfDocument.PageInfo.Builder(pageWidth, pageHeight, pageIdx + 1).create()
-            val page = pdfDocument.startPage(pageInfo)
-            val canvas = page.canvas
-
-            var cy = margin
-            if (pageIdx == 0) {
-                val bannerRect = RectF(margin, cy, pageWidth - margin, cy + 58f)
-                canvas.drawRoundRect(bannerRect, 8f, 8f, headerBgPaint)
-                canvas.drawText(titleText, margin + 14f, cy + 27f, titlePaint)
-                canvas.drawText(subText, margin + 14f, cy + 46f, subtitlePaint)
-                cy += 68f
-
-                val gap = 10f
-                val kpiWidth = (printableWidth - gap * 2f) / 3f
-                val kpiHeight = 48f
-                val kpis = listOf(
-                    Triple(if (isAmharic) "ጠቅላላ ፍተሻዎች" else "Total Scans", totalScans.toString(), Color.parseColor("#111827")),
-                    Triple(if (isAmharic) "ትክክለኛ" else "Genuine", genuineCount.toString(), Color.parseColor("#006D23")),
-                    Triple(if (isAmharic) "ሐሰተኛ" else "Counterfeit", counterfeitCount.toString(), Color.parseColor("#BA1A1A"))
-                )
-                kpis.forEachIndexed { i, (label, value, color) ->
-                    val left = margin + i * (kpiWidth + gap)
-                    val rect = RectF(left, cy, left + kpiWidth, cy + kpiHeight)
-                    canvas.drawRoundRect(rect, 8f, 8f, cardFillPaint)
-                    canvas.drawRoundRect(rect, 8f, 8f, cardStrokePaint)
-                    canvas.drawText(label, left + 12f, cy + 17f, kpiLabelPaint)
-                    kpiValuePaint.color = color
-                    canvas.drawText(value, left + 12f, cy + 38f, kpiValuePaint)
-                }
-                cy += kpiHeight + 16f
-            } else {
-                canvas.drawText(
-                    "$titleText (${if (isAmharic) "ቀጣይ" else "cont."})",
-                    margin,
-                    cy + 12f,
-                    boldPaint
-                )
-                cy += 28f
-            }
-
-            if (pageRows.isEmpty()) {
-                val emptyText = if (isAmharic) "የተመዘገበ የፍተሻ ማህደር የለም።" else "No scan records to export."
-                canvas.drawText(emptyText, margin, cy + 20f, bodyPaint)
-            } else {
-                for (plan in pageRows) {
-                    val scan = plan.scan
-                    val cardRect = RectF(margin, cy, pageWidth - margin, cy + plan.height)
-                    canvas.drawRoundRect(cardRect, 8f, 8f, cardFillPaint)
-                    canvas.drawRoundRect(cardRect, 8f, 8f, cardStrokePaint)
-
-                    val thumbLeft = margin + 8f
-                    val thumbTop = cy + 10f
-                    val thumbWidth = 68f
-                    val thumbHeight = 38f
-                    val thumbRect = RectF(thumbLeft, thumbTop, thumbLeft + thumbWidth, thumbTop + thumbHeight)
-
-                    val userBitmap = loadThumbnailFromUri(context, scan.imageUri, 180, 100)
-                    val thumbBitmap = userBitmap ?: specimenCache.getOrPut(scan.denomination) {
-                        loadSpecimenThumbnail(context, scan.denomination, 180, 100)
-                    }
-
-                    drawRoundedThumbnail(canvas, thumbRect, thumbBitmap, scan, thumbBgPaint, boldPaint)
-                    userBitmap?.recycle()
-
-                    val textLeft = thumbLeft + thumbWidth + 12f
-                    val serialLabel = scan.serialNumber.ifBlank { if (isAmharic) "ያልተነበበ" else "N/A" }
-                    val headingText = "${scan.denomination} ETB  •  SN: $serialLabel"
-                    canvas.drawText(headingText, textLeft, cy + 21f, boldPaint)
-
-                    val badgeLabel = if (scan.isGenuine) {
-                        if (isAmharic) "ትክክለኛ" else "GENUINE"
-                    } else {
-                        if (isAmharic) "ሐሰተኛ" else "COUNTERFEIT"
-                    }
-                    badgePaint.color = if (scan.isGenuine) Color.parseColor("#006D23") else Color.parseColor("#BA1A1A")
-                    val badgeTextW = badgeTextPaint.measureText(badgeLabel)
-                    val badgeW = badgeTextW + 14f
-                    val badgeRight = pageWidth - margin - 10f
-                    val badgeRect = RectF(badgeRight - badgeW, cy + 9f, badgeRight, cy + 25f)
-                    canvas.drawRoundRect(badgeRect, 8f, 8f, badgePaint)
-                    canvas.drawText(badgeLabel, badgeRect.left + 7f, badgeRect.top + 11.5f, badgeTextPaint)
-
-                    val confPct = (scan.confidence * 100f).toInt().coerceIn(0, 100)
-                    val dateStr = rowDateFmt.format(Date(scan.timestamp))
-                    canvas.drawText(
-                        "${if (isAmharic) "እርግጠኛነት" else "Confidence"}: $confPct%  •  $dateStr",
-                        textLeft,
-                        cy + 36f,
-                        bodyPaint
-                    )
-                    val locText = scan.locationName.ifBlank { if (isAmharic) "ቦታ አልተመዘገበም" else "Location not recorded" }
-                    canvas.drawText(
-                        locText.take(58),
-                        textLeft,
-                        cy + 49f,
-                        mutedPaint
-                    )
-
-                    plan.defectLayout?.let { layout ->
-                        canvas.save()
-                        canvas.translate(textLeft, cy + 54f)
-                        layout.draw(canvas)
-                        canvas.restore()
-                    }
-
-                    cy += plan.height + rowSpacing
-                }
-            }
-
-            val footerY = pageHeight - 28f
-            val footerLayout = buildStaticLayout(footerMessage, footerPaint, printableWidth.toInt())
-            canvas.save()
-            canvas.translate(margin, footerY - footerLayout.height)
-            footerLayout.draw(canvas)
-            canvas.restore()
-
-            val pageNumText = "Page ${pageIdx + 1} of $totalPages"
-            canvas.drawText(
-                pageNumText,
-                pageWidth - margin - footerPaint.measureText(pageNumText),
-                footerY + 12f,
-                footerPaint
-            )
-
-            pdfDocument.finishPage(page)
-        }
-
-        FileOutputStream(file).use { out ->
-            pdfDocument.writeTo(out)
-        }
+        pdfDocument.writeTo(outputStream)
     } finally {
-        specimenCache.values.forEach { it?.recycle() }
         pdfDocument.close()
+        outputStream.close()
+        decodedPhoto?.takeIf { !it.isRecycled }?.recycle()
     }
 
     return file
-}
-
-private fun buildStaticLayout(text: String, paint: TextPaint, width: Int): StaticLayout {
-    return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-        StaticLayout.Builder.obtain(text, 0, text.length, paint, width.coerceAtLeast(1))
-            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-            .setLineSpacing(0f, 1f)
-            .setIncludePad(false)
-            .build()
-    } else {
-        @Suppress("DEPRECATION")
-        StaticLayout(text, paint, width.coerceAtLeast(1), Layout.Alignment.ALIGN_NORMAL, 1f, 0f, false)
-    }
-}
-
-private fun loadThumbnailFromUri(
-    context: Context,
-    rawUri: String,
-    reqWidth: Int,
-    reqHeight: Int
-): Bitmap? {
-    if (rawUri.isBlank()) return null
-    return runCatching {
-        val uri = if (rawUri.startsWith("content://") || rawUri.startsWith("file://")) {
-            Uri.parse(rawUri)
-        } else {
-            val f = File(rawUri)
-            if (!f.exists()) return null
-            Uri.fromFile(f)
-        }
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, bounds)
-        }
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val opts = BitmapFactory.Options().apply {
-            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, reqWidth, reqHeight)
-        }
-        context.contentResolver.openInputStream(uri)?.use { stream ->
-            BitmapFactory.decodeStream(stream, null, opts)
-        }
-    }.getOrNull()
-}
-
-private fun loadSpecimenThumbnail(
-    context: Context,
-    denomination: Int,
-    reqWidth: Int,
-    reqHeight: Int
-): Bitmap? {
-    val resId = when (denomination) {
-        200 -> R.drawable.etb_200_front
-        100 -> R.drawable.etb_100_front
-        else -> return null
-    }
-    return runCatching {
-        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-        BitmapFactory.decodeResource(context.resources, resId, bounds)
-        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
-        val opts = BitmapFactory.Options().apply {
-            inSampleSize = calculateInSampleSize(bounds.outWidth, bounds.outHeight, reqWidth, reqHeight)
-        }
-        BitmapFactory.decodeResource(context.resources, resId, opts)
-    }.getOrNull()
-}
-
-private fun calculateInSampleSize(width: Int, height: Int, reqWidth: Int, reqHeight: Int): Int {
-    var inSampleSize = 1
-    if (height > reqHeight || width > reqWidth) {
-        val halfHeight = height / 2
-        val halfWidth = width / 2
-        while (halfHeight / inSampleSize >= reqHeight && halfWidth / inSampleSize >= reqWidth) {
-            inSampleSize *= 2
-        }
-    }
-    return inSampleSize.coerceAtLeast(1)
-}
-
-private fun drawRoundedThumbnail(
-    canvas: Canvas,
-    dest: RectF,
-    bitmap: Bitmap?,
-    scan: ScanRecordEntity,
-    bgPaint: Paint,
-    textPaint: TextPaint
-) {
-    val radius = 5f
-    if (bitmap != null && !bitmap.isRecycled) {
-        val clipPath = Path().apply { addRoundRect(dest, radius, radius, Path.Direction.CW) }
-        canvas.save()
-        canvas.clipPath(clipPath)
-        val srcRect = centerCropRect(bitmap.width, bitmap.height, dest.width() / dest.height())
-        canvas.drawBitmap(bitmap, srcRect, dest, null)
-        canvas.restore()
-    } else {
-        bgPaint.color = if (scan.isGenuine) Color.parseColor("#E8F5E9") else Color.parseColor("#FFEBEE")
-        canvas.drawRoundRect(dest, radius, radius, bgPaint)
-        val prevColor = textPaint.color
-        val prevSize = textPaint.textSize
-        textPaint.color = if (scan.isGenuine) Color.parseColor("#006D23") else Color.parseColor("#BA1A1A")
-        textPaint.textSize = 11f
-        val label = "${scan.denomination}"
-        val tw = textPaint.measureText(label)
-        canvas.drawText(label, dest.centerX() - tw / 2f, dest.centerY() + 4f, textPaint)
-        textPaint.color = prevColor
-        textPaint.textSize = prevSize
-    }
-}
-
-private fun centerCropRect(srcW: Int, srcH: Int, targetAspect: Float): Rect {
-    val srcAspect = srcW.toFloat() / srcH.toFloat().coerceAtLeast(1f)
-    return if (srcAspect > targetAspect) {
-        val cropW = (srcH * targetAspect).toInt().coerceAtLeast(1)
-        val left = (srcW - cropW) / 2
-        Rect(left, 0, left + cropW, srcH)
-    } else {
-        val cropH = (srcW / targetAspect).toInt().coerceAtLeast(1)
-        val top = (srcH - cropH) / 2
-        Rect(0, top, srcW, top + cropH)
-    }
 }
 
 /**
  * Opens the Android system share sheet to share the generated PDF report file.
  */
-fun shareReportPdf(
-    context: Context,
-    file: File,
-    chooserTitle: String = "Share Counterfeit Report"
-) {
+fun shareReportPdf(context: Context, file: File) {
     try {
         val uri = FileProvider.getUriForFile(
             context,
@@ -690,7 +334,7 @@ fun shareReportPdf(
             putExtra(Intent.EXTRA_STREAM, uri)
             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
         }
-        val chooser = Intent.createChooser(intent, chooserTitle)
+        val chooser = Intent.createChooser(intent, "Share Counterfeit Report")
         if (context !is android.app.Activity) {
             chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }

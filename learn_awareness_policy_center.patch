@@ -1,0 +1,2457 @@
+diff --git a/app/src/main/java/com/example/MainActivity.kt b/app/src/main/java/com/example/MainActivity.kt
+index c65b337..2c0872e 100644
+--- a/app/src/main/java/com/example/MainActivity.kt
++++ b/app/src/main/java/com/example/MainActivity.kt
+@@ -39,6 +39,7 @@ class MainActivity : ComponentActivity() {
+         val database = AppDatabase.getInstance(applicationContext)
+         val scanRepository = ScanRepository(database.scanDao(), database.incidentDao())
+         val intelligenceRepository = IntelligenceRepository()
++        val policyProgressStore = com.example.data.local.PolicyProgressStore(applicationContext)
+         classifier = BanknoteClassifier(applicationContext)
+         serialOcr = BanknoteSerialOcr()
+ 
+@@ -75,6 +76,7 @@ class MainActivity : ComponentActivity() {
+                             navController = navController,
+                             scanRepo = scanRepository,
+                             intelRepo = intelligenceRepository,
++                            policyProgressStore = policyProgressStore,
+                             classifier = classifier,
+                             serialOcr = serialOcr
+                         )
+diff --git a/app/src/main/java/com/example/data/local/PolicyProgressStore.kt b/app/src/main/java/com/example/data/local/PolicyProgressStore.kt
+new file mode 100644
+index 0000000..5f2f5ec
+--- /dev/null
++++ b/app/src/main/java/com/example/data/local/PolicyProgressStore.kt
+@@ -0,0 +1,66 @@
++package com.example.data.local
++
++import android.content.Context
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.asStateFlow
++
++data class PolicyProgressSnapshot(
++    val completedHabits: Set<String> = emptySet(),
++    val acknowledgedPolicies: Set<String> = emptySet(),
++    val bestQuizScore: Int = 0,
++    val quizCompleted: Boolean = false
++)
++
++class PolicyProgressStore(context: Context) {
++    private val prefs = context.getSharedPreferences("etb_policy_progress", Context.MODE_PRIVATE)
++
++    private val _progress = MutableStateFlow(loadSnapshot())
++    val progress: StateFlow<PolicyProgressSnapshot> = _progress.asStateFlow()
++
++    private fun loadSnapshot(): PolicyProgressSnapshot {
++        return PolicyProgressSnapshot(
++            completedHabits = prefs.getStringSet(KEY_HABITS, emptySet())?.toSet() ?: emptySet(),
++            acknowledgedPolicies = prefs.getStringSet(KEY_POLICIES, emptySet())?.toSet() ?: emptySet(),
++            bestQuizScore = prefs.getInt(KEY_BEST_QUIZ_SCORE, 0),
++            quizCompleted = prefs.getBoolean(KEY_QUIZ_COMPLETED, false)
++        )
++    }
++
++    fun toggleHabit(habitId: String) {
++        val current = _progress.value.completedHabits.toMutableSet()
++        if (!current.add(habitId)) {
++            current.remove(habitId)
++        }
++        prefs.edit().putStringSet(KEY_HABITS, current).apply()
++        _progress.value = _progress.value.copy(completedHabits = current)
++    }
++
++    fun togglePolicyAcknowledged(policyId: String) {
++        val current = _progress.value.acknowledgedPolicies.toMutableSet()
++        if (!current.add(policyId)) {
++            current.remove(policyId)
++        }
++        prefs.edit().putStringSet(KEY_POLICIES, current).apply()
++        _progress.value = _progress.value.copy(acknowledgedPolicies = current)
++    }
++
++    fun recordQuizCompletion(score: Int) {
++        val best = maxOf(_progress.value.bestQuizScore, score)
++        prefs.edit()
++            .putInt(KEY_BEST_QUIZ_SCORE, best)
++            .putBoolean(KEY_QUIZ_COMPLETED, true)
++            .apply()
++        _progress.value = _progress.value.copy(
++            bestQuizScore = best,
++            quizCompleted = true
++        )
++    }
++
++    companion object {
++        private const val KEY_HABITS = "completed_habits"
++        private const val KEY_POLICIES = "acknowledged_policies"
++        private const val KEY_BEST_QUIZ_SCORE = "best_quiz_score"
++        private const val KEY_QUIZ_COMPLETED = "quiz_completed"
++    }
++}
+diff --git a/app/src/main/java/com/example/domain/model/PolicyCenterCatalog.kt b/app/src/main/java/com/example/domain/model/PolicyCenterCatalog.kt
+new file mode 100644
+index 0000000..74e3634
+--- /dev/null
++++ b/app/src/main/java/com/example/domain/model/PolicyCenterCatalog.kt
+@@ -0,0 +1,494 @@
++package com.example.domain.model
++
++enum class PolicyCategory(val labelEn: String, val labelAm: String) {
++    ALL("All", "ሁሉም"),
++    LAW("Federal Law", "የፌዴራል ህግ"),
++    PROTOCOL("Handling Protocol", "የአያያዝ ፕሮቶኮል"),
++    MERCHANT("Merchant Duty", "የነጋዴ ግዴታ"),
++    FAQ("Citizen FAQ", "የዜጎች ጥያቄ")
++}
++
++data class FeelLookTiltStep(
++    val id: String,
++    val stepNumber: Int,
++    val badgeEn: String,
++    val badgeAm: String,
++    val titleEn: String,
++    val titleAm: String,
++    val summaryEn: String,
++    val summaryAm: String,
++    val checkPointsEn: List<String>,
++    val checkPointsAm: List<String>
++)
++
++data class HandlingHabitItem(
++    val id: String,
++    val titleEn: String,
++    val titleAm: String,
++    val detailEn: String,
++    val detailAm: String
++)
++
++data class DenominationBrief(
++    val denom: Int,
++    val colorNameEn: String,
++    val colorNameAm: String,
++    val frontMotifEn: String,
++    val frontMotifAm: String,
++    val tactileMarkEn: String,
++    val tactileMarkAm: String
++)
++
++data class PolicyDirectiveItem(
++    val id: String,
++    val category: PolicyCategory,
++    val codeRef: String,
++    val titleEn: String,
++    val titleAm: String,
++    val summaryEn: String,
++    val summaryAm: String,
++    val bulletsEn: List<String>,
++    val bulletsAm: List<String>,
++    val severityLabelEn: String,
++    val severityLabelAm: String
++)
++
++data class EncounterProtocolStep(
++    val step: Int,
++    val titleEn: String,
++    val titleAm: String,
++    val descEn: String,
++    val descAm: String
++)
++
++data class AwarenessQuizQuestion(
++    val id: Int,
++    val questionEn: String,
++    val questionAm: String,
++    val optionsEn: List<String>,
++    val optionsAm: List<String>,
++    val correctIndex: Int,
++    val explanationEn: String,
++    val explanationAm: String,
++    val referenceTag: String
++)
++
++object PolicyCenterCatalog {
++
++    val feelLookTiltSteps = listOf(
++        FeelLookTiltStep(
++            id = "step_feel",
++            stepNumber = 1,
++            badgeEn = "STEP 1 • FEEL",
++            badgeAm = "ደረጃ 1 • ይዳብሱ",
++            titleEn = "Feel Cotton-Linen Paper & Raised Ink",
++            titleAm = "የጥጥ ወረቀቱንና የታተመውን ጽሑፍ ይዳብሱ",
++            summaryEn = "Genuine Ethiopian Birr notes are printed on crisp 100% cotton-linen substrate with tactile intaglio ink.",
++            summaryAm = "ትክክለኛ የኢትዮጵያ ብር ኖቶች ከንፁህ ጥጥ ወረቀትና ከፍ ብሎ በሚዳሰስ የኢንታግሊዮ ቀለም የታተሙ ናቸው።",
++            checkPointsEn = listOf(
++                "Run fingertips over 'National Bank of Ethiopia' and large numerals — raised ridges should feel distinct.",
++                "Feel the tactile bars along the short edges designed for visually impaired citizens (distinct bar patterns per note).",
++                "Paper should feel firm and crisp, never waxy, glossy, or overly limp like standard office paper."
++            ),
++            checkPointsAm = listOf(
++                "'የኢትዮጵያ ብሔራዊ ባንክ' የሚለውን ጽሑፍና ቁጥሮቹን በጣትዎ ይዳብሱ — ጎላ ብሎ የሚሰማ መስመር አለው።",
++                "ማየት ለተሳናቸው ዜጎች በኖቱ ጠርዝ ላይ የተሰሩትን የዳሰሳ ምልክቶች ይፈትሹ።",
++                "ወረቀቱ ጠንካራና ጥርት ያለ ስሜት ሊኖረው ይገባል፤ እንደ መደበኛ የቢሮ ወረቀት ለስላሳ ወይም የሚያንጸባርቅ አይደለም።"
++            )
++        ),
++        FeelLookTiltStep(
++            id = "step_look",
++            stepNumber = 2,
++            badgeEn = "STEP 2 • LOOK",
++            badgeAm = "ደረጃ 2 • ይመልከቱ",
++            titleEn = "Hold Up to Light for Watermark & Thread",
++            titleAm = "ወደ ብርሃን በመያዝ የውሃ ምልክቱን ይመልከቱ",
++            summaryEn = "Backlighting reveals embedded multi-tone watermarks and alignment marks that photocopiers cannot reproduce.",
++            summaryAm = "ኖቱን ወደ ብርሃን ሲይዙ በፎቶኮፒ ሊሰሩ የማይችሉ የውሃ ምልክቶችና የመስመር ግጥምጥሞሾች ይታያሉ።",
++            checkPointsEn = listOf(
++                "Look for the multi-tone portrait watermark and bright electrotype denomination (200 / 100 / 50 / 10).",
++                "Verify the embedded security thread forms a continuous dark line with micro-printed 'ETB' when held to light.",
++                "Check the see-through registration emblem: front and back fragments align into a complete numeral."
++            ),
++            checkPointsAm = listOf(
++                "ብርሃን ሲያልፍበት የሚታየውን የውሃ ምልክትና ደማቅ የብር መጠን ቁጥር (200 / 100 / 50 / 10) ያረጋግጡ።",
++                "በውስጡ ያለው የደህንነት ክር ወደ ብርሃን ሲያዝ ቀጣይነት ያለው ጥቁር መስመርና 'ETB' ጽሑፍ ያሳያል።",
++                "የፊትና የኋላ ግማሽ ቁጥሮች ወደ ብርሃን ሲታዩ ሙሉ ቁጥር መሆናቸውን ያረጋግጡ።"
++            )
++        ),
++        FeelLookTiltStep(
++            id = "step_tilt",
++            stepNumber = 3,
++            badgeEn = "STEP 3 • TILT",
++            badgeAm = "ደረጃ 3 • ያዘንብሉ",
++            titleEn = "Tilt Note for Color-Shift & Iridescent Ink",
++            titleAm = "ኖቱን በማዘንበል የቀለም ለውጡን ይመልከቱ",
++            summaryEn = "Series 2020 Ethiopian banknotes incorporate optical variable ink and windowed threads that shift color dynamically.",
++            summaryAm = "የ2013/2020 ተከታታይ የኢትዮጵያ ብር ኖቶች ሲዘነበሉ ቀለም የሚቀይሩ ክሮችና ልዩ ቀለም አላቸው።",
++            checkPointsEn = listOf(
++                "Tilt the 200 & 100 ETB note: the windowed metallic thread shifts sharply between gold/yellow and green.",
++                "Inspect the iridescent stripe on the back: it shimmers faintly under angled light rather than staying flat.",
++                "Verify dual serial numbers (horizontal & vertical) match identically with crisp typography."
++            ),
++            checkPointsAm = listOf(
++                "የ200 እና የ100 ብር ኖቶችን ሲያዘነብሉ መስኮት ያለው ክር ከወርቅ/ቢጫ ወደ አረንጓዴ ይቀየራል።",
++                "በጀርባው ላይ ያለው የሚያንጸባርቅ መስመር በተለያየ አቅጣጫ ሲታይ ብርሃን ያንጸባርቃል።",
++                "አግድምና ቀጥታ የታተሙት ተከታታይ ቁጥሮች አንድ ዓይነትና ጥርት ያሉ መሆናቸውን ያረጋግጡ።"
++            )
++        )
++    )
++
++    val denominationBriefs = listOf(
++        DenominationBrief(
++            denom = 200,
++            colorNameEn = "Ochre / Warm Gold",
++            colorNameAm = "ቢጫ / ወርቃማ",
++            frontMotifEn = "White Pigeon (Peace) & Olive Branch",
++            frontMotifAm = "ነጭ ርግብ (ሰላም) እና የወይራ ቅርንጫፍ",
++            tactileMarkEn = "6 raised edge bars (3 pairs) for tactile ID",
++            tactileMarkAm = "6 ከፍ ያሉ የዳሰሳ መስመሮች በጠርዙ ላይ"
++        ),
++        DenominationBrief(
++            denom = 100,
++            colorNameEn = "Blue / Sky Teal",
++            colorNameAm = "ሰማያዊ",
++            frontMotifEn = "Enat / Historic Castle Gate & Blue Nile",
++            frontMotifAm = "ታሪካዊ ግንብ እና የአባይ ፏፏቴ",
++            tactileMarkEn = "4 raised edge bars (2 pairs) for tactile ID",
++            tactileMarkAm = "4 ከፍ ያሉ የዳሰሳ መስመሮች በጠርዙ ላይ"
++        ),
++        DenominationBrief(
++            denom = 50,
++            colorNameEn = "Red-Orange",
++            colorNameAm = "ቀይ-ብርቱካናማ",
++            frontMotifEn = "Agricultural Tractor & Industrial Progress",
++            frontMotifAm = "የግብርና ትራክተር እና የኢንዱስትሪ እድገት",
++            tactileMarkEn = "2 raised edge bars for tactile ID",
++            tactileMarkAm = "2 ከፍ ያሉ የዳሰሳ መስመሮች በጠርዙ ላይ"
++        ),
++        DenominationBrief(
++            denom = 10,
++            colorNameEn = "Emerald Green",
++            colorNameAm = "አረንጓዴ",
++            frontMotifEn = "Camel Caravan & Coffee Harvest",
++            frontMotifAm = "የግመል ቅፍለት እና የቡና ምርት",
++            tactileMarkEn = "Single distinct raised edge mark",
++            tactileMarkAm = "1 ከፍ ያለ የዳሰሳ ምልክት በጠርዙ ላይ"
++        )
++    )
++
++    val handlingHabits = listOf(
++        HandlingHabitItem(
++            id = "habit_daylight",
++            titleEn = "Verify 100 & 200 ETB notes before completing cash handover",
++            titleAm = "ገንዘብ ከመቀበልዎ በፊት የ100 እና የ200 ብር ኖቶችን ያረጋግጡ",
++            detailEn = "Always check at least two independent features (Tilt + Feel) before giving change.",
++            detailAm = "መልስ ከመስጠትዎ በፊት ቢያንስ ሁለት ምልክቶችን (ማዘንበልና መዳበስ) ያረጋግጡ።"
++        ),
++        HandlingHabitItem(
++            id = "habit_taped",
++            titleEn = "Inspect heavily taped, stained, or folded corners carefully",
++            titleAm = "በፕላስተር የተጣበቁ ወይም የቆሸሹ ኖቶችን በጥንቃቄ ይመርምሩ",
++            detailEn = "Counterfeiters often soil, crumple, or tape notes across the security thread to hide missing optical shifts.",
++            detailAm = "አጭበርባሪዎች የደህንነት ክር አለመኖሩን ለመደበቅ ኖቶችን ያቆሽሻሉ ወይም በፕላስተር ይሸፍናሉ።"
++        ),
++        HandlingHabitItem(
++            id = "habit_serial",
++            titleEn = "Cross-check repeated serial numbers on bulk stacks",
++            titleAm = "በብዛት በሚቀበሉት ገንዘብ ላይ ተመሳሳይ ተከታታይ ቁጥር አለመኖሩን ያረጋግጡ",
++            detailEn = "Photocopied counterfeit batches frequently share identical serial numbers like BD1029384.",
++            detailAm = "በፎቶኮፒ የተባዙ ሐሰተኛ ኖቶች ብዙ ጊዜ አንድ ዓይነት ተከታታይ ቁጥር ይኖራቸዋል።"
++        ),
++        HandlingHabitItem(
++            id = "habit_old_series",
++            titleEn = "Reject demonetized pre-2020 10, 50, and 100 ETB notes",
++            titleAm = "ከ2013 ዓ.ም በፊት የነበሩና የተሰረዙ የ10፣ 50 እና 100 ብር ኖቶችን አይቀበሉ",
++            detailEn = "Per National Bank of Ethiopia reform, withdrawn legacy notes are no longer legal tender.",
++            detailAm = "በኢትዮጵያ ብሔራዊ ባንክ መመሪያ መሰረት የቀድሞዎቹ ኖቶች ሕጋዊ መገበያያ አይደሉም።"
++        )
++    )
++
++    val policyDirectives = listOf(
++        PolicyDirectiveItem(
++            id = "pol_proc_1110",
++            category = PolicyCategory.LAW,
++            codeRef = "Proc. No. 1110/2019 & NBE Directive",
++            titleEn = "Prohibition on Circulating Counterfeit Currency",
++            titleAm = "ሐሰተኛ ገንዘብ ማሰራጨትን የሚከለክል ፌዴራላዊ አዋጅ",
++            summaryEn = "Knowingly passing, spending, or returning a suspected counterfeit note back to a customer is illegal under Ethiopian Federal Law.",
++            summaryAm = "ሐሰተኛ መሆኑን እያወቁ ገንዘብ መክፈል፣ ማሰራጨት ወይም ለከፋዩ መልሶ መስጠት በኢትዮጵያ ህግ በጥብቅ የተከለከለ ነው።",
++            bulletsEn = listOf(
++                "Never hand a detected fake note back to the payer to 'avoid a loss' — doing so constitutes unlawful circulation.",
++                "Merchants and cashiers must isolate suspected notes immediately and notify bank or law enforcement authorities.",
++                "Even if received innocently, attempting to spend a known counterfeit note exposes the holder to criminal liability."
++            ),
++            bulletsAm = listOf(
++                "ኪሳራን ለማስቀረት በሚል ሐሰተኛ ኖትን ለሰጠዎት ሰው መልሰው አይስጡ ወይም ለሌላ ሰው አያስተላልፉ።",
++                "ነጋዴዎችና ገንዘብ ተቀባዮች የተጠረጠረውን ኖት ለይተው ለባንክ ወይም ለፖሊስ ማሳወቅ አለባቸው።",
++                "ባለማወቅ የተቀበሉት ቢሆንም እንኳ ሐሰተኛ መሆኑን ካወቁ በኋላ ለግብይት መጠቀም በህግ ያስጠይቃል።"
++            ),
++            severityLabelEn = "Mandatory Law",
++            severityLabelAm = "አስገዳጅ ህግ"
++        ),
++        PolicyDirectiveItem(
++            id = "pol_crim_356",
++            category = PolicyCategory.LAW,
++            codeRef = "Ethiopian Criminal Code Art. 356–360",
++            titleEn = "Criminal Penalties for Forgery & Uttering",
++            titleAm = "የገንዘብ ማጭበርበርና ማተም የወንጀል ቅጣት (አንቀጽ 356–360)",
++            summaryEn = "Counterfeiting Ethiopian legal tender, importing forged notes, or knowingly uttering counterfeit bills carries severe felony imprisonment.",
++            summaryAm = "የኢትዮጵያን ሕጋዊ ገንዘብ ማተም፣ ማስገባት ወይም እያወቁ ማሰራጨት ከባድ የእስራት ቅጣት ያስከትላል።",
++            bulletsEn = listOf(
++                "Art. 356–357: Making, altering, or importing counterfeit currency is punishable with rigorous imprisonment.",
++                "Art. 359: Passing counterfeit money received as genuine after discovering its falsity remains a punishable offense.",
++                "Prompt voluntary reporting to police or a commercial bank demonstrates good faith and protects innocent victims."
++            ),
++            bulletsAm = listOf(
++                "አንቀጽ 356–357፡ ሐሰተኛ ገንዘብ ማተም፣ መቀየር ወይም ከውጭ ማስገባት በጽኑ እስራት ያስቀጣል።",
++                "አንቀጽ 359፡ ትክክለኛ መስሎት የተቀበለውን ኖት ሐሰተኛ መሆኑን ካወቀ በኋላ መልሶ መጠቀም ያስቀጣል።",
++                "ወዲያውኑ ለፖሊስ ወይም ለባንክ ሪፖርት ማድረግ ንጹህ ተጎጂ መሆንዎን ያረጋግጣል።"
++            ),
++            severityLabelEn = "Penal Code",
++            severityLabelAm = "የወንጀል ህግ"
++        ),
++        PolicyDirectiveItem(
++            id = "pol_custody",
++            category = PolicyCategory.PROTOCOL,
++            codeRef = "Evidence Chain-of-Custody Guideline",
++            titleEn = "Preserving Suspect Notes for Investigation",
++            titleAm = "የተጠረጠረ ኖትን ለምርመራ በጥንቃቄ የመያዝ መመሪያ",
++            summaryEn = "Physical handling affects forensic fingerprint and ink analysis. Follow safe containment until handed to authorities.",
++            summaryAm = "የተጠረጠረው ኖት ላይ ያለውን አሻራና ማስረጃ ላለማጥፋት በጥንቃቄ መያዝ ያስፈልጋል።",
++            bulletsEn = listOf(
++                "Place the suspect note inside a clean, dry paper envelope or plastic sleeve without folding.",
++                "Do not write on, stamp, staple, or tear the suspect banknote.",
++                "Record date, time, transaction amount, location, and serial number in ETB verify."
++            ),
++            bulletsAm = listOf(
++                "የተጠረጠረውን ኖት ሳያጥፉ በንጹህና ደረቅ ፖስታ ወይም የፕላስቲክ ከረጢት ውስጥ ያስቀምጡት።",
++                "በኖቱ ላይ አይጻፉ፣ ማህተም አይምቱ፣ አያያዙት (ስቴፕል) ወይም አይቅደዱት።",
++                "ቀኑን፣ ሰዓቱን፣ ቦታውንና ተከታታይ ቁጥሩን በETB verify መተግበሪያ ውስጥ ይመዝግቡ።"
++            ),
++            severityLabelEn = "Forensic Rule",
++            severityLabelAm = "የማስረጃ አያያዝ"
++        ),
++        PolicyDirectiveItem(
++            id = "pol_merchant",
++            category = PolicyCategory.MERCHANT,
++            codeRef = "NBE Cash Handler & Merchant Standard",
++            titleEn = "Retailer, Taxi & Cashier Verification Duty",
++            titleAm = "የነጋዴዎች፣ የታክሲ ሹፌሮችና የገንዘብ ተቀባዮች ግዴታ",
++            summaryEn = "Businesses and transport operators handling high cash volumes must maintain front-line verification habits and zero-recirculation rules.",
++            summaryAm = "በየቀኑ ብዙ ጥሬ ገንዘብ የሚያንቀሳቅሱ ነጋዴዎችና አገልግሎት ሰጪዎች የማረጋገጫ ልምድና ህግን መከተል አለባቸው።",
++            bulletsEn = listOf(
++                "Train staff on the 3-step Feel-Look-Tilt method for 100 and 200 ETB notes.",
++                "Use ETB verify AI scanning + manual watermark checks during evening or low-light shifts.",
++                "If safe, retain suspect note with a written acknowledgment and contact Federal Police (991 / 8044) or nearest bank."
++            ),
++            bulletsAm = listOf(
++                "ሰራተኞችን በ3ቱ ደረጃዎች (መዳበስ፣ መመልከት፣ ማዘንበል) የ100 እና 200 ብር ኖቶችን እንዲፈትሹ ያሰልጥኑ።",
++                "በምሽት ወይም ደካማ ብርሃን ባለበት ቦታ የመተግበሪያውን ፍተሻና የባትሪ ብርሃን ይጠቀሙ።",
++                "ደህንነትዎ አስጊ ካልሆነ ኖቱን በማቆየት ለፖሊስ (991 / 8044) ወይም ለቅርብ ባንክ ያሳውቁ።"
++            ),
++            severityLabelEn = "Merchant Policy",
++            severityLabelAm = "የነጋዴ መመሪያ"
++        ),
++        PolicyDirectiveItem(
++            id = "pol_faq_bank",
++            category = PolicyCategory.FAQ,
++            codeRef = "NBE Public Guidance FAQ",
++            titleEn = "Can Banks Replace or Reimburse Counterfeit Notes?",
++            titleAm = "ባንኮች ሐሰተኛ ኖትን በትክክለኛ ይቀይሩልኛል?",
++            summaryEn = "Counterfeit notes carry zero legal value and cannot be exchanged for genuine currency at NBE or commercial banks.",
++            summaryAm = "ሐሰተኛ የብር ኖቶች ምንም ሕጋዊ ዋጋ ስለሌላቸው በባንክ ሊቀየሩ ወይም ሊመነዘሩ አይችሉም።",
++            bulletsEn = listOf(
++                "Commercial banks and NBE are legally required to impound counterfeit bills and issue a confiscation/verification receipt.",
++                "By reporting immediately with source details, you help police dismantle counterfeit rings and prevent further community losses.",
++                "Note: Mutilated GENUINE notes (at least 50%+ intact with readable serials) CAN be exchanged at NBE/banks under NBE mutilated note policy."
++            ),
++            bulletsAm = listOf(
++                "ባንኮች ሐሰተኛ ኖት ሲያገኙ የመያዝና የማረጋገጫ ደረሰኝ የመስጠት ህጋዊ ግዴታ አለባቸው።",
++                "መረጃውን ለፖሊስ በማሳወቅ የአጭበርባሪዎችን መረብ ለማፍረስና ሌሎችን ለመታደግ ይረዳሉ።",
++                "ማሳሰቢያ፡ የተቀደደ ወይም የተጎዳ ትክክለኛ ኖት (ከ50% በላይ ያለውና ቁጥሩ የሚነበብ) በባንክ ሊቀየር ይችላል።"
++            ),
++            severityLabelEn = "Public FAQ",
++            severityLabelAm = "የህዝብ ጥያቄ"
++        ),
++        PolicyDirectiveItem(
++            id = "pol_faq_privacy",
++            category = PolicyCategory.FAQ,
++            codeRef = "ETB verify Privacy & Safety Policy",
++            titleEn = "Anonymous Reporting & Personal Safety First",
++            titleAm = "ስም ሳይገለጽ ሪፖርት ማድረግና የግል ደህንነት ቅድሚያ",
++            summaryEn = "Your physical safety comes first. You can submit counterfeit sightings anonymously in ETB verify without creating an account.",
++            summaryAm = "ከሁሉም በፊት የራስዎ ደህንነት ይቀድማል። በETB verify መተግበሪያ ውስጥ ያለ መለያና ስምዎን ሳይገልጹ ሪፖርት ማድረግ ይችላሉ።",
++            bulletsEn = listOf(
++                "Never confront suspected organized counterfeiters alone if you feel threatened — step away safely and dial 991 / 8044.",
++                "ETB verify supports anonymous incident reports and encrypted local audit logs without requiring login.",
++                "AI scan results are screening guidance; always verify physical security marks or consult a bank teller when unsure."
++            ),
++            bulletsAm = listOf(
++                "ስጋት ከተሰማዎት አጭበርባሪዎችን ብቻዎን አይጋፈጡ — ወደ አስተማማኝ ቦታ ሄደው በ991 / 8044 ይደውሉ።",
++                "ETB verify መለያ ሳይፈጥሩና ስምዎን ሳይገልጹ ሪፖርት እንዲያደርጉ ያስችልዎታል።",
++                "የAI ውጤቱ አጋዥ መመሪያ ነው፤ ጥርጣሬ ካለ በእጅ ይመርምሩ ወይም ባንክ ይጠይቁ።"
++            ),
++            severityLabelEn = "Safety Policy",
++            severityLabelAm = "የደህንነት መመሪያ"
++        )
++    )
++
++    val encounterProtocolSteps = listOf(
++        EncounterProtocolStep(
++            step = 1,
++            titleEn = "Stay Calm & Do Not Re-Circulate",
++            titleAm = "ተረጋግተው ኖቱን አያሰራጩ",
++            descEn = "Do not pass the suspected bill to another person or return it if you can safely retain it.",
++            descAm = "የተጠረጠረውን ኖት ለሌላ ሰው አያስተላልፉ ወይም ደህንነትዎ ካልተነካ መልሰው አይስጡ።"
++        ),
++        EncounterProtocolStep(
++            step = 2,
++            titleEn = "Prioritize Your Physical Safety",
++            titleAm = "ለግል ደህንነትዎ ቅድሚያ ይስጡ",
++            descEn = "If the payer becomes hostile, do not argue or detain anyone physically. Note appearance/direction safely.",
++            descAm = "ከፋዩ ጠብ ከፈጠረ አይጋፈጡ። በአስተማማኝ ሁኔታ የሰውየውንና የቦታውን ሁኔታ ብቻ ያስታውሱ።"
++        ),
++        EncounterProtocolStep(
++            step = 3,
++            titleEn = "Isolate Note in Dry Paper/Sleeve",
++            titleAm = "ኖቱን በደረቅ ፖስታ ውስጥ ያስቀምጡ",
++            descEn = "Handle by the edges and store flat to preserve fingerprints and evidence.",
++            descAm = "የጣት አሻራና ማስረጃ እንዳይጠፋ ጠርዙን ብቻ በመያዝ በንጹህ ፖስታ ውስጥ ያስቀምጡት።"
++        ),
++        EncounterProtocolStep(
++            step = 4,
++            titleEn = "Scan Serial & Export PDF in ETB verify",
++            titleAm = "ተከታታይ ቁጥሩን ስካን አድርገው ይመዝግቡ",
++            descEn = "Capture serial number, denomination, and GPS zone to flag duplicate syndicate series.",
++            descAm = "ተከታታይ ቁጥሩንና ቦታውን በመመዝገብ ተመሳሳይ ሐሰተኛ ኖቶችን ለመከታተል ያግዙ።"
++        ),
++        EncounterProtocolStep(
++            step = 5,
++            titleEn = "Report to Police (991 / 8044) or Bank",
++            titleAm = "ለፖሊስ (991 / 8044) ወይም ለባንክ ያሳውቁ",
++            descEn = "Hand over the suspect note to the Ethiopian Federal Police or nearest Commercial/NBE branch for official verification.",
++            descAm = "ኖቱን ለፌዴራል ፖሊስ ወይም ለቅርብ የንግድ/ብሔራዊ ባንክ ቅርንጫፍ ያስረክቡ።"
++        )
++    )
++
++    val quizQuestions = listOf(
++        AwarenessQuizQuestion(
++            id = 1,
++            questionEn = "You inspect a 200 ETB note and discover it is likely counterfeit. Can you hand it back to the customer and ask for a different bill?",
++            questionAm = "የ200 ብር ኖትን ፈትሸው ሐሰተኛ መሆኑን ካወቁ፣ ለደንበኛው መልሰው ሰጥተው ሌላ ብር መጠየቅ ይችላሉ?",
++            optionsEn = listOf(
++                "Yes, to avoid losing money",
++                "No — returning or circulating known counterfeit currency violates Ethiopian law",
++                "Yes, if you tear a corner off first"
++            ),
++            optionsAm = listOf(
++                "አዎ፣ ኪሳራን ለማስቀረት ይቻላል",
++                "አይቻልም — የታወቀ ሐሰተኛ ገንዘብ መልሶ መስጠት ወይም ማሰራጨት በህግ የተከለከለ ነው",
++                "አዎ፣ ጫፉን ከቀደዱት በኋላ ይቻላል"
++            ),
++            correctIndex = 1,
++            explanationEn = "Under Proclamation No. 1110/2019 and Criminal Code Art. 359, knowingly passing or returning a counterfeit note to circulation is unlawful.",
++            explanationAm = "በአዋጅ ቁጥር 1110/2019 እና በወንጀል ህግ አንቀጽ 359 መሰረት ሐሰተኛ መሆኑን እያወቁ ገንዘብ መልሶ መስጠት ወይም ማሰራጨት በህግ ያስቀጣል።",
++            referenceTag = "Proc. 1110/2019"
++        ),
++        AwarenessQuizQuestion(
++            id = 2,
++            questionEn = "When you tilt a genuine Series 2020 200 ETB or 100 ETB note, what happens to the windowed security thread?",
++            questionAm = "ትክክለኛ የ2013/2020 ተከታታይ 200 ወይም 100 ብር ኖትን ሲያዘነብሉ መስኮት ያለው የደህንነት ክር ምን ይሆናል?",
++            optionsEn = listOf(
++                "It stays flat matte black from every angle",
++                "It shifts color sharply between gold/yellow and green",
++                "It disappears completely"
++            ),
++            optionsAm = listOf(
++                "ከየትኛውም አቅጣጫ ጥቁር ሆኖ ይቆያል",
++                "ከወርቅ/ቢጫ ወደ አረንጓዴ ቀለሙን በግልጽ ይቀይራል",
++                "ሙሉ በሙሉ ይጠፋል"
++            ),
++            correctIndex = 1,
++            explanationEn = "Genuine Series 2020 Ethiopian 100 & 200 ETB banknotes use an optical color-shifting security thread that transitions between gold and green.",
++            explanationAm = "ትክክለኛ የ100 እና 200 ብር ኖቶች ሲዘነበሉ ከወርቅ ወደ አረንጓዴ ቀለም የሚቀይር የደህንነት ክር አላቸው።",
++            referenceTag = "NBE Tilt Check"
++        ),
++        AwarenessQuizQuestion(
++            id = 3,
++            questionEn = "How should you store a suspected counterfeit note before handing it to authorities?",
++            questionAm = "የተጠረጠረ ሐሰተኛ ኖትን ለባለሥልጣናት ከማስረከብዎ በፊት እንዴት መያዝ አለብዎት?",
++            optionsEn = listOf(
++                "Write 'FAKE' across the note with a marker",
++                "Staple it to a paper receipt",
++                "Place it flat in a clean, dry envelope without folding or marking"
++            ),
++            optionsAm = listOf(
++                "በማርከር 'ሐሰተኛ' ብለው በላይ ላይ ይጻፉበት",
++                "ከደረሰኝ ጋር በስቴፕል ያያይዙት",
++                "ሳያጥፉና ሳይጽፉበት በንጹህና ደረቅ ፖስታ ውስጥ ያስቀምጡት"
++            ),
++            correctIndex = 2,
++            explanationEn = "Keeping the note clean, unfolded, and unmarked preserves fingerprints and ink evidence for Federal Police forensic analysis.",
++            explanationAm = "ኖቱን ሳያጥፉና ሳይጽፉበት በንጹህ ፖስታ ውስጥ ማስቀመጥ የጣት አሻራና የማስረጃ ጥራትን ይጠብቃል።",
++            referenceTag = "Chain of Custody"
++        ),
++        AwarenessQuizQuestion(
++            id = 4,
++            questionEn = "Which tactile feature helps visually impaired citizens identify a genuine 200 ETB note?",
++            questionAm = "ማየት የተሳናቸው ዜጎች ትክክለኛ የ200 ብር ኖትን ለመለየት የሚረዳው የዳሰሳ ምልክት የቱ ነው?",
++            optionsEn = listOf(
++                "6 raised intaglio edge bars (3 pairs) along the short edges",
++                "A smooth glossy plastic laminate",
++                "A QR code printed on the back"
++            ),
++            optionsAm = listOf(
++                "በኖቱ ጠርዝ ላይ ያሉ 6 ከፍ ያሉ የዳሰሳ መስመሮች",
++                "ለስላሳና የሚያንጸባርቅ ፕላስቲክ",
++                "በጀርባው ላይ የታተመ QR ኮድ"
++            ),
++            correctIndex = 0,
++            explanationEn = "Series 2020 ETB denominations feature distinct raised edge bar counts (200 ETB = 6 bars, 100 ETB = 4 bars, 50 ETB = 2 bars).",
++            explanationAm = "የ2013/2020 የብር ኖቶች በጠርዛቸው ላይ የተለያየ ብዛት ያላቸው ከፍ ያሉ የዳሰሳ መስመሮች አሏቸው (200 ብር = 6 መስመሮች)።",
++            referenceTag = "Tactile Accessibility"
++        ),
++        AwarenessQuizQuestion(
++            id = 5,
++            questionEn = "If you receive a genuine banknote that is torn/mutilated (more than 50% intact with legible serial numbers), what is the NBE policy?",
++            questionAm = "ትክክለኛ የሆነ ነገር ግን የተቀደደ ኖት (ከ50% በላይ ያለውና ተከታታይ ቁጥሩ የሚነበብ) ቢኖርዎት የብሔራዊ ባንክ መመሪያ ምን ይላል?",
++            optionsEn = listOf(
++                "It can be exchanged at banks/NBE, unlike counterfeit notes which have zero value",
++                "Banks reject all torn notes equally with fake notes",
++                "You must tape it with opaque duct tape and spend it"
++            ),
++            optionsAm = listOf(
++                "ከሐሰተኛ ኖት በተለየ መልኩ በባንክ/ብሔራዊ ባንክ ሊቀየር ይችላል",
++                "ባንኮች የተቀደደ ትክክለኛ ኖትን እንደ ሐሰተኛ ኖት አይቀበሉም",
++                "በወፍራም ፕላስተር አጣብቀው መክፈል አለብዎት"
++            ),
++            correctIndex = 0,
++            explanationEn = "Mutilated genuine currency with sufficient intact area and readable serials can be redeemed at banks, whereas counterfeit currency has no monetary value.",
++            explanationAm = "የተጎዳ ትክክለኛ ገንዘብ በቂ አካሉ ከተገኘ በባንክ ይቀየራል፤ ሐሰተኛ ኖት ግን ምንም ዋጋ የለውም።",
++            referenceTag = "NBE Bank Policy"
++        ),
++        AwarenessQuizQuestion(
++            id = 6,
++            questionEn = "Which Ethiopian emergency numbers can citizens dial to report active counterfeit circulation?",
++            questionAm = "ዜጎች ሐሰተኛ ገንዘብ በስርጭት ላይ ሲያገኙ ለፌዴራል ፖሊስ ሪፖርት ለማድረግ የሚደውሉበት የአደጋ ጊዜ ቁጥር የቱ ነው?",
++            optionsEn = listOf(
++                "991 or 8044 (Ethiopian Federal Police)",
++                "100 only",
++                "No hotline exists for currency fraud"
++            ),
++            optionsAm = listOf(
++                "991 ወይም 8044 (የኢትዮጵያ ፌዴራል ፖሊስ)",
++                "100 ብቻ",
++                "ለገንዘብ ማጭበርበር የስልክ መስመር የለም"
++            ),
++            correctIndex = 0,
++            explanationEn = "Citizens and merchants can contact the Ethiopian Federal Police via 991 or 8044, or visit the nearest Commercial Bank or NBE branch.",
++            explanationAm = "ዜጎችና ነጋዴዎች በ991 ወይም 8044 ለፌዴራል ፖሊስ መደወል ወይም በአቅራቢያው ወደሚገኝ ባንክ ማሳወቅ ይችላሉ።",
++            referenceTag = "Emergency Hotline"
++        )
++    )
++}
+diff --git a/app/src/main/java/com/example/presentation/navigation/AppNavHost.kt b/app/src/main/java/com/example/presentation/navigation/AppNavHost.kt
+index c7cfd1c..aecba47 100644
+--- a/app/src/main/java/com/example/presentation/navigation/AppNavHost.kt
++++ b/app/src/main/java/com/example/presentation/navigation/AppNavHost.kt
+@@ -5,8 +5,11 @@ import androidx.compose.foundation.layout.Box
+ import androidx.compose.foundation.layout.fillMaxSize
+ import androidx.compose.ui.Modifier
+ import androidx.navigation.NavHostController
++import androidx.navigation.NavType
+ import androidx.navigation.compose.NavHost
+ import androidx.navigation.compose.composable
++import androidx.navigation.navArgument
++import com.example.data.local.PolicyProgressStore
+ import com.example.data.local.ScanRecordEntity
+ import com.example.data.repository.IntelligenceRepository
+ import com.example.data.repository.ScanRepository
+@@ -19,6 +22,8 @@ import com.example.presentation.screens.history.ScanHistoryScreen
+ import com.example.presentation.screens.home.HomeScreen
+ import com.example.presentation.screens.manual.ManualGuideScreen
+ import com.example.presentation.screens.map.FraudMapScreen
++import com.example.presentation.screens.policy.PolicyCenterScreen
++import com.example.presentation.screens.policy.PolicyCenterTab
+ import com.example.presentation.screens.report.IncidentReportScreen
+ import com.example.presentation.screens.result.InspectionResultScreen
+ import com.example.presentation.screens.scanner.ScannerScreen
+@@ -33,6 +38,7 @@ fun AppNavHost(
+     navController: NavHostController,
+     scanRepo: ScanRepository,
+     intelRepo: IntelligenceRepository,
++    policyProgressStore: PolicyProgressStore,
+     classifier: BanknoteClassifier,
+     serialOcr: BanknoteSerialOcr
+ ) {
+@@ -70,6 +76,9 @@ fun AppNavHost(
+                 onNavigateToAlerts = { navController.navigate(Routes.ALERTS) },
+                 onNavigateToIntel = { navController.navigate(Routes.INTELLIGENCE) },
+                 onNavigateToHistory = { navController.navigate(Routes.HISTORY) },
++                onNavigateToPolicyCenter = { tab ->
++                    navController.navigate(Routes.policyCenterRoute(tab.name))
++                },
+                 onScanDetailClick = { scan ->
+                     currentInspectionResult = ClassificationResult(
+                         label = if (scan.isGenuine) "genuine_${scan.denomination}_etb" else "counterfeit_${scan.denomination}_etb",
+@@ -151,6 +160,9 @@ fun AppNavHost(
+                         }
+                     },
+                     onBroadcastHeatmap = { navController.navigate(Routes.FRAUD_MAP) },
++                    onOpenPolicyCenter = {
++                        navController.navigate(Routes.policyCenterRoute(PolicyCenterTab.POLICY.name))
++                    },
+                     onBackClick = { navController.popBackStack() }
+                 )
+             }
+@@ -159,7 +171,31 @@ fun AppNavHost(
+         composable(Routes.MANUAL_GUIDE) {
+             ManualGuideScreen(
+                 onBackClick = { navController.popBackStack() },
+-                onReportIncident = { navController.navigate(Routes.REPORT) }
++                onReportIncident = { navController.navigate(Routes.REPORT) },
++                onOpenPolicyCenter = {
++                    navController.navigate(Routes.policyCenterRoute(PolicyCenterTab.LEARN.name))
++                }
++            )
++        }
++
++        composable(
++            route = Routes.POLICY_CENTER_WITH_TAB,
++            arguments = listOf(
++                navArgument("tab") {
++                    type = NavType.StringType
++                    defaultValue = PolicyCenterTab.LEARN.name
++                }
++            )
++        ) { backStackEntry ->
++            val tabArg = backStackEntry.arguments?.getString("tab") ?: PolicyCenterTab.LEARN.name
++            val initialTab = runCatching { PolicyCenterTab.valueOf(tabArg) }.getOrDefault(PolicyCenterTab.LEARN)
++            PolicyCenterScreen(
++                progressStore = policyProgressStore,
++                initialTab = initialTab,
++                onBackClick = { navController.popBackStack() },
++                onOpenManualGuide = { navController.navigate(Routes.MANUAL_GUIDE) },
++                onNavigateToReport = { navController.navigate(Routes.REPORT) },
++                onOpenScanner = { navController.navigate(Routes.SCANNER) }
+             )
+         }
+ 
+diff --git a/app/src/main/java/com/example/presentation/navigation/Routes.kt b/app/src/main/java/com/example/presentation/navigation/Routes.kt
+index 16712a6..0ccfb03 100644
+--- a/app/src/main/java/com/example/presentation/navigation/Routes.kt
++++ b/app/src/main/java/com/example/presentation/navigation/Routes.kt
+@@ -11,4 +11,8 @@ object Routes {
+     const val ALERTS = "alerts"
+     const val INTELLIGENCE = "intelligence"
+     const val HISTORY = "history"
++    const val POLICY_CENTER = "policy_center"
++    const val POLICY_CENTER_WITH_TAB = "policy_center?tab={tab}"
++
++    fun policyCenterRoute(tab: String = "LEARN"): String = "policy_center?tab=$tab"
+ }
+diff --git a/app/src/main/java/com/example/presentation/screens/home/HomeScreen.kt b/app/src/main/java/com/example/presentation/screens/home/HomeScreen.kt
+index b1a4877..8f45f75 100644
+--- a/app/src/main/java/com/example/presentation/screens/home/HomeScreen.kt
++++ b/app/src/main/java/com/example/presentation/screens/home/HomeScreen.kt
+@@ -32,6 +32,7 @@ import com.example.presentation.components.DemoBadge
+ import com.example.presentation.components.StatusBadge
+ import com.example.presentation.components.TopShieldBar
+ import com.example.presentation.localization.LocalAppLanguage
++import com.example.presentation.screens.policy.PolicyCenterTab
+ import com.example.ui.theme.*
+ 
+ @Composable
+@@ -47,6 +48,7 @@ fun HomeScreen(
+     onNavigateToAlerts: () -> Unit,
+     onNavigateToIntel: () -> Unit,
+     onNavigateToHistory: () -> Unit,
++    onNavigateToPolicyCenter: (PolicyCenterTab) -> Unit,
+     onScanDetailClick: (ScanRecordEntity) -> Unit
+ ) {
+     val langManager = LocalAppLanguage.current
+@@ -450,6 +452,126 @@ fun HomeScreen(
+                 }
+             }
+ 
++            // Learn & Awareness Policy Center Card
++            item {
++                Surface(
++                    shape = RoundedCornerShape(16.dp),
++                    color = Color(0xFFF1F8F3),
++                    border = androidx.compose.foundation.BorderStroke(1.dp, Color(0xFFB7DFC2)),
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        .clickable { onNavigateToPolicyCenter(PolicyCenterTab.LEARN) }
++                        .testTag("policy_center_home_card")
++                ) {
++                    Column(modifier = Modifier.padding(14.dp)) {
++                        Row(
++                            modifier = Modifier.fillMaxWidth(),
++                            verticalAlignment = Alignment.CenterVertically
++                        ) {
++                            Box(
++                                modifier = Modifier
++                                    .size(40.dp)
++                                    .clip(RoundedCornerShape(10.dp))
++                                    .background(EthioGreen),
++                                contentAlignment = Alignment.Center
++                            ) {
++                                Icon(
++                                    Icons.Default.Policy,
++                                    contentDescription = null,
++                                    tint = Color.White,
++                                    modifier = Modifier.size(22.dp)
++                                )
++                            }
++                            Spacer(modifier = Modifier.width(12.dp))
++                            Column(modifier = Modifier.weight(1f)) {
++                                Text(
++                                    text = if (isAm) "የትምህርትና ፖሊሲ ማዕከል" else "Learn & Awareness Policy Center",
++                                    fontWeight = FontWeight.Bold,
++                                    fontSize = 14.sp,
++                                    color = MaterialTheme.colorScheme.onSurface
++                                )
++                                Text(
++                                    text = if (isAm)
++                                        "የNBE ህጎች፣ በእጅ መመርመሪያ ዘዴዎችና የግንዛቤ ፈተና"
++                                    else
++                                        "Feel-Look-Tilt training, Federal Law (Proc. 1110/2019) & Quiz",
++                                    fontSize = 11.sp,
++                                    color = MaterialTheme.colorScheme.onSurfaceVariant
++                                )
++                            }
++                            Icon(
++                                Icons.Default.ChevronRight,
++                                contentDescription = null,
++                                tint = EthioGreen
++                            )
++                        }
++                        Spacer(modifier = Modifier.height(10.dp))
++                        Row(
++                            modifier = Modifier.fillMaxWidth(),
++                            horizontalArrangement = Arrangement.spacedBy(8.dp)
++                        ) {
++                            Surface(
++                                shape = RoundedCornerShape(10.dp),
++                                color = Color.White,
++                                border = androidx.compose.foundation.BorderStroke(1.dp, OutlineVariantLight),
++                                modifier = Modifier
++                                    .weight(1f)
++                                    .clickable { onNavigateToPolicyCenter(PolicyCenterTab.LEARN) }
++                                    .testTag("home_policy_learn_chip")
++                            ) {
++                                Row(
++                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
++                                    horizontalArrangement = Arrangement.Center,
++                                    verticalAlignment = Alignment.CenterVertically
++                                ) {
++                                    Icon(Icons.Default.School, contentDescription = null, tint = EthioGreen, modifier = Modifier.size(14.dp))
++                                    Spacer(modifier = Modifier.width(4.dp))
++                                    Text(if (isAm) "ይማሩ" else "Learn", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = EthioGreen)
++                                }
++                            }
++                            Surface(
++                                shape = RoundedCornerShape(10.dp),
++                                color = Color.White,
++                                border = androidx.compose.foundation.BorderStroke(1.dp, OutlineVariantLight),
++                                modifier = Modifier
++                                    .weight(1f)
++                                    .clickable { onNavigateToPolicyCenter(PolicyCenterTab.POLICY) }
++                                    .testTag("home_policy_law_chip")
++                            ) {
++                                Row(
++                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
++                                    horizontalArrangement = Arrangement.Center,
++                                    verticalAlignment = Alignment.CenterVertically
++                                ) {
++                                    Icon(Icons.Default.Gavel, contentDescription = null, tint = EthioRed, modifier = Modifier.size(14.dp))
++                                    Spacer(modifier = Modifier.width(4.dp))
++                                    Text(if (isAm) "ህግና ፖሊሲ" else "Policy", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = EthioRed)
++                                }
++                            }
++                            Surface(
++                                shape = RoundedCornerShape(10.dp),
++                                color = Color.White,
++                                border = androidx.compose.foundation.BorderStroke(1.dp, OutlineVariantLight),
++                                modifier = Modifier
++                                    .weight(1f)
++                                    .clickable { onNavigateToPolicyCenter(PolicyCenterTab.QUIZ) }
++                                    .testTag("home_policy_quiz_chip")
++                            ) {
++                                Row(
++                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 7.dp),
++                                    horizontalArrangement = Arrangement.Center,
++                                    verticalAlignment = Alignment.CenterVertically
++                                ) {
++                                    Icon(Icons.Default.Quiz, contentDescription = null, tint = EthioGold, modifier = Modifier.size(14.dp))
++                                    Spacer(modifier = Modifier.width(4.dp))
++                                    Text(if (isAm) "ፈተና" else "Quiz", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = EthioGold)
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++
+             // Inspection Telemetry Stats
+             item {
+                 Column {
+diff --git a/app/src/main/java/com/example/presentation/screens/manual/ManualGuideScreen.kt b/app/src/main/java/com/example/presentation/screens/manual/ManualGuideScreen.kt
+index 1696170..984c71f 100644
+--- a/app/src/main/java/com/example/presentation/screens/manual/ManualGuideScreen.kt
++++ b/app/src/main/java/com/example/presentation/screens/manual/ManualGuideScreen.kt
+@@ -32,7 +32,8 @@ import com.example.ui.theme.*
+ @Composable
+ fun ManualGuideScreen(
+     onBackClick: () -> Unit,
+-    onReportIncident: () -> Unit
++    onReportIncident: () -> Unit,
++    onOpenPolicyCenter: () -> Unit = {}
+ ) {
+     val langManager = LocalAppLanguage.current
+     val isAm = langManager.isAmharic()
+@@ -461,7 +462,7 @@ fun ManualGuideScreen(
+                             shape = RoundedCornerShape(10.dp),
+                             modifier = Modifier
+                                 .fillMaxWidth()
+-                                .height(44.dp)
++                                .height(48.dp)
+                                 .testTag("guide_report_button")
+                         ) {
+                             Icon(Icons.Default.Report, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+@@ -473,6 +474,27 @@ fun ManualGuideScreen(
+                                 fontSize = 12.sp
+                             )
+                         }
++
++                        Spacer(modifier = Modifier.height(8.dp))
++
++                        OutlinedButton(
++                            onClick = onOpenPolicyCenter,
++                            border = androidx.compose.foundation.BorderStroke(1.dp, Color.White),
++                            shape = RoundedCornerShape(10.dp),
++                            modifier = Modifier
++                                .fillMaxWidth()
++                                .height(48.dp)
++                                .testTag("guide_policy_center_button")
++                        ) {
++                            Icon(Icons.Default.Policy, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
++                            Spacer(modifier = Modifier.width(6.dp))
++                            Text(
++                                text = if (isAm) "የትምህርትና ፖሊሲ ማዕከልን ይክፈቱ" else "Open Learn & Policy Center",
++                                color = Color.White,
++                                fontWeight = FontWeight.Bold,
++                                fontSize = 12.sp
++                            )
++                        }
+                     }
+                 }
+             }
+diff --git a/app/src/main/java/com/example/presentation/screens/policy/PolicyCenterScreen.kt b/app/src/main/java/com/example/presentation/screens/policy/PolicyCenterScreen.kt
+new file mode 100644
+index 0000000..6f4d36f
+--- /dev/null
++++ b/app/src/main/java/com/example/presentation/screens/policy/PolicyCenterScreen.kt
+@@ -0,0 +1,317 @@
++package com.example.presentation.screens.policy
++
++import android.content.Intent
++import android.net.Uri
++import androidx.compose.foundation.BorderStroke
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.lazy.LazyColumn
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.*
++import androidx.compose.material3.*
++import androidx.compose.runtime.Composable
++import androidx.compose.runtime.getValue
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Brush
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.graphics.vector.ImageVector
++import androidx.compose.ui.platform.LocalContext
++import androidx.compose.ui.platform.testTag
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import androidx.lifecycle.compose.collectAsStateWithLifecycle
++import androidx.lifecycle.viewmodel.compose.viewModel
++import com.example.data.local.PolicyProgressStore
++import com.example.domain.model.PolicyCenterCatalog
++import com.example.presentation.components.TopShieldBar
++import com.example.presentation.localization.LocalAppLanguage
++import com.example.ui.theme.*
++
++@Composable
++fun PolicyCenterScreen(
++    progressStore: PolicyProgressStore,
++    initialTab: PolicyCenterTab = PolicyCenterTab.LEARN,
++    onBackClick: () -> Unit,
++    onOpenManualGuide: () -> Unit,
++    onNavigateToReport: () -> Unit,
++    onOpenScanner: () -> Unit
++) {
++    val langManager = LocalAppLanguage.current
++    val isAm = langManager.isAmharic()
++    val context = LocalContext.current
++
++    val viewModel: PolicyCenterViewModel = viewModel(
++        factory = PolicyCenterViewModel.Factory(progressStore, initialTab)
++    )
++    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
++
++    Scaffold(
++        topBar = {
++            TopShieldBar(
++                title = if (isAm) "የትምህርትና ፖሊሲ ማዕከል" else "Learn & Policy Center",
++                subtitle = if (isAm) "የNBE መመሪያዎችና የህግ ግንዛቤ" else "NBE Directives & Public Awareness",
++                showBack = true,
++                onBackClick = onBackClick
++            )
++        },
++        containerColor = MaterialTheme.colorScheme.surface
++    ) { paddingValues ->
++        LazyColumn(
++            modifier = Modifier
++                .fillMaxSize()
++                .padding(paddingValues)
++                .testTag("policy_center_content"),
++            contentPadding = PaddingValues(16.dp),
++            verticalArrangement = Arrangement.spacedBy(16.dp)
++        ) {
++            // Hero Readiness Header Card
++            item {
++                Box(
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        .clip(RoundedCornerShape(20.dp))
++                        .background(
++                            Brush.linearGradient(
++                                colors = listOf(Color(0xFF004D1A), Color(0xFF078930), Color(0xFF04240C))
++                            )
++                        )
++                        .padding(18.dp)
++                ) {
++                    Column {
++                        Row(
++                            modifier = Modifier.fillMaxWidth(),
++                            horizontalArrangement = Arrangement.SpaceBetween,
++                            verticalAlignment = Alignment.CenterVertically
++                        ) {
++                            Surface(
++                                shape = RoundedCornerShape(12.dp),
++                                color = Color(0x33FFFFFF)
++                            ) {
++                                Row(
++                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
++                                    verticalAlignment = Alignment.CenterVertically
++                                ) {
++                                    Icon(
++                                        Icons.Default.Policy,
++                                        contentDescription = null,
++                                        tint = Color(0xFFFEDF10),
++                                        modifier = Modifier.size(14.dp)
++                                    )
++                                    Spacer(modifier = Modifier.width(5.dp))
++                                    Text(
++                                        text = if (isAm) "ብሔራዊ የግንዛቤ ማዕከል" else "NATIONAL AWARENESS HUB",
++                                        color = Color.White,
++                                        fontSize = 10.sp,
++                                        fontWeight = FontWeight.Bold
++                                    )
++                                }
++                            }
++                            Surface(
++                                shape = RoundedCornerShape(10.dp),
++                                color = Color(0x33FEDF10),
++                                border = BorderStroke(1.dp, Color(0x66FEDF10))
++                            ) {
++                                Text(
++                                    text = "${uiState.readinessPercent}% ${if (isAm) "ዝግጁነት" else "Ready"}",
++                                    color = Color(0xFFFEDF10),
++                                    fontSize = 11.sp,
++                                    fontWeight = FontWeight.ExtraBold,
++                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
++                                )
++                            }
++                        }
++
++                        Spacer(modifier = Modifier.height(12.dp))
++
++                        Text(
++                            text = if (isAm) "የኢትዮጵያ ብር ትምህርት፣ ህግ እና ደህንነት" else "Currency Defense, Law & Public Policy",
++                            color = Color.White,
++                            fontSize = 19.sp,
++                            fontWeight = FontWeight.ExtraBold
++                        )
++                        Spacer(modifier = Modifier.height(4.dp))
++                        Text(
++                            text = if (isAm)
++                                "ኖቶችን በእጅ የመፈተሽ ዘዴዎችን፣ የNBE መመሪያዎችን እና በአዋጅ ቁጥር 1110/2019 መሰረት ያለብዎትን ህጋዊ ግዴታ ይወቁ።"
++                            else
++                                "Master Feel-Look-Tilt authentication, Ethiopian Federal Law (Proc. 1110/2019), and safe counterfeit encounter protocols.",
++                            color = Color(0xFFE0F2E9),
++                            fontSize = 12.sp,
++                            lineHeight = 16.sp
++                        )
++
++                        Spacer(modifier = Modifier.height(12.dp))
++
++                        LinearProgressIndicator(
++                            progress = { uiState.readinessPercent / 100f },
++                            color = Color(0xFFFEDF10),
++                            trackColor = Color(0x33FFFFFF),
++                            modifier = Modifier
++                                .fillMaxWidth()
++                                .height(6.dp)
++                                .clip(RoundedCornerShape(3.dp))
++                        )
++
++                        Spacer(modifier = Modifier.height(8.dp))
++
++                        Row(
++                            modifier = Modifier.fillMaxWidth(),
++                            horizontalArrangement = Arrangement.SpaceBetween
++                        ) {
++                            Text(
++                                text = if (isAm) {
++                                    "ልምምድ: ${uiState.progress.completedHabits.size}/${PolicyCenterCatalog.handlingHabits.size}"
++                                } else {
++                                    "Habits: ${uiState.progress.completedHabits.size}/${PolicyCenterCatalog.handlingHabits.size}"
++                                },
++                                color = Color(0xFFC8E6C9),
++                                fontSize = 11.sp
++                            )
++                            Text(
++                                text = if (isAm) {
++                                    "መመሪያ: ${uiState.progress.acknowledgedPolicies.size}/${PolicyCenterCatalog.policyDirectives.size}"
++                                } else {
++                                    "Policies: ${uiState.progress.acknowledgedPolicies.size}/${PolicyCenterCatalog.policyDirectives.size}"
++                                },
++                                color = Color(0xFFC8E6C9),
++                                fontSize = 11.sp
++                            )
++                            Text(
++                                text = if (isAm) {
++                                    "ጥያቄ: ${uiState.progress.bestQuizScore}/${PolicyCenterCatalog.quizQuestions.size}"
++                                } else {
++                                    "Quiz Best: ${uiState.progress.bestQuizScore}/${PolicyCenterCatalog.quizQuestions.size}"
++                                },
++                                color = Color(0xFFFEDF10),
++                                fontWeight = FontWeight.Bold,
++                                fontSize = 11.sp
++                            )
++                        }
++                    }
++                }
++            }
++
++            // Segmented Tab Switcher (Learn / Laws & Policy / Quiz)
++            item {
++                Row(
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        .clip(RoundedCornerShape(14.dp))
++                        .background(MaterialTheme.colorScheme.surfaceContainerLow)
++                        .padding(4.dp),
++                    horizontalArrangement = Arrangement.spacedBy(4.dp)
++                ) {
++                    PolicyTabButton(
++                        label = if (isAm) "ይማሩ" else "Learn",
++                        icon = Icons.Default.School,
++                        selected = uiState.selectedTab == PolicyCenterTab.LEARN,
++                        modifier = Modifier
++                            .weight(1f)
++                            .testTag("tab_learn"),
++                        onClick = { viewModel.selectTab(PolicyCenterTab.LEARN) }
++                    )
++                    PolicyTabButton(
++                        label = if (isAm) "ህግና ፖሊሲ" else "Policy & Law",
++                        icon = Icons.Default.Gavel,
++                        selected = uiState.selectedTab == PolicyCenterTab.POLICY,
++                        modifier = Modifier
++                            .weight(1f)
++                            .testTag("tab_policy"),
++                        onClick = { viewModel.selectTab(PolicyCenterTab.POLICY) }
++                    )
++                    PolicyTabButton(
++                        label = if (isAm) "ፈተና" else "Quiz",
++                        icon = Icons.Default.Quiz,
++                        selected = uiState.selectedTab == PolicyCenterTab.QUIZ,
++                        modifier = Modifier
++                            .weight(1f)
++                            .testTag("tab_quiz"),
++                        onClick = { viewModel.selectTab(PolicyCenterTab.QUIZ) }
++                    )
++                }
++            }
++
++            // Active Tab Content
++            item {
++                when (uiState.selectedTab) {
++                    PolicyCenterTab.LEARN -> LearnAwarenessContent(
++                        uiState = uiState,
++                        isAm = isAm,
++                        onToggleStep = viewModel::toggleLearnStep,
++                        onToggleHabit = viewModel::toggleHabit,
++                        onOpenManualGuide = onOpenManualGuide,
++                        onStartQuiz = { viewModel.selectTab(PolicyCenterTab.QUIZ) }
++                    )
++
++                    PolicyCenterTab.POLICY -> LawsAndPolicyContent(
++                        uiState = uiState,
++                        isAm = isAm,
++                        onSearchChange = viewModel::updateSearchQuery,
++                        onCategorySelected = viewModel::selectCategory,
++                        onTogglePolicyExpanded = viewModel::togglePolicyExpanded,
++                        onTogglePolicyAcknowledged = viewModel::togglePolicyAcknowledged,
++                        onDialPolice = {
++                            val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:991"))
++                            context.startActivity(intent)
++                        },
++                        onNavigateToReport = onNavigateToReport
++                    )
++
++                    PolicyCenterTab.QUIZ -> AwarenessQuizContent(
++                        uiState = uiState,
++                        isAm = isAm,
++                        onSelectOption = viewModel::selectQuizOption,
++                        onSubmitAnswer = viewModel::submitQuizAnswer,
++                        onNextQuestion = viewModel::nextQuizQuestion,
++                        onRestartQuiz = viewModel::restartQuiz,
++                        onOpenScanner = onOpenScanner
++                    )
++                }
++            }
++        }
++    }
++}
++
++@Composable
++private fun PolicyTabButton(
++    label: String,
++    icon: ImageVector,
++    selected: Boolean,
++    modifier: Modifier = Modifier,
++    onClick: () -> Unit
++) {
++    Surface(
++        shape = RoundedCornerShape(10.dp),
++        color = if (selected) EthioGreen else Color.Transparent,
++        modifier = modifier
++            .heightIn(min = 48.dp)
++            .clip(RoundedCornerShape(10.dp))
++            .clickable { onClick() }
++    ) {
++        Row(
++            modifier = Modifier.padding(horizontal = 8.dp, vertical = 10.dp),
++            horizontalArrangement = Arrangement.Center,
++            verticalAlignment = Alignment.CenterVertically
++        ) {
++            Icon(
++                imageVector = icon,
++                contentDescription = null,
++                tint = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
++                modifier = Modifier.size(16.dp)
++            )
++            Spacer(modifier = Modifier.width(5.dp))
++            Text(
++                text = label,
++                color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant,
++                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
++                fontSize = 12.sp,
++                maxLines = 1
++            )
++        }
++    }
++}
+diff --git a/app/src/main/java/com/example/presentation/screens/policy/PolicyCenterTabs.kt b/app/src/main/java/com/example/presentation/screens/policy/PolicyCenterTabs.kt
+new file mode 100644
+index 0000000..46f1535
+--- /dev/null
++++ b/app/src/main/java/com/example/presentation/screens/policy/PolicyCenterTabs.kt
+@@ -0,0 +1,933 @@
++package com.example.presentation.screens.policy
++
++import androidx.compose.animation.AnimatedVisibility
++import androidx.compose.foundation.BorderStroke
++import androidx.compose.foundation.background
++import androidx.compose.foundation.clickable
++import androidx.compose.foundation.layout.*
++import androidx.compose.foundation.lazy.LazyRow
++import androidx.compose.foundation.lazy.items
++import androidx.compose.foundation.shape.CircleShape
++import androidx.compose.foundation.shape.RoundedCornerShape
++import androidx.compose.material.icons.Icons
++import androidx.compose.material.icons.filled.*
++import androidx.compose.material3.*
++import androidx.compose.runtime.Composable
++import androidx.compose.ui.Alignment
++import androidx.compose.ui.Modifier
++import androidx.compose.ui.draw.clip
++import androidx.compose.ui.graphics.Color
++import androidx.compose.ui.platform.testTag
++import androidx.compose.ui.text.font.FontWeight
++import androidx.compose.ui.unit.dp
++import androidx.compose.ui.unit.sp
++import com.example.domain.model.PolicyCategory
++import com.example.domain.model.PolicyCenterCatalog
++import com.example.domain.model.PolicyDirectiveItem
++import com.example.ui.theme.*
++
++@Composable
++fun LearnAwarenessContent(
++    uiState: PolicyCenterUiState,
++    isAm: Boolean,
++    onToggleStep: (String) -> Unit,
++    onToggleHabit: (String) -> Unit,
++    onOpenManualGuide: () -> Unit,
++    onStartQuiz: () -> Unit
++) {
++    Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
++        // Section 1: NBE Feel-Look-Tilt Method
++        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++            Row(
++                modifier = Modifier.fillMaxWidth(),
++                horizontalArrangement = Arrangement.SpaceBetween,
++                verticalAlignment = Alignment.CenterVertically
++            ) {
++                Text(
++                    text = if (isAm) "በ3 ደረጃ ትክክለኛ ብር መለየት" else "NBE 3-Step Verification Method",
++                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
++                )
++                TextButton(onClick = onOpenManualGuide) {
++                    Text(
++                        text = if (isAm) "8ቱ ምልክቶች >" else "8-Point Guide >",
++                        color = EthioGreen,
++                        fontSize = 12.sp,
++                        fontWeight = FontWeight.Bold
++                    )
++                }
++            }
++
++            PolicyCenterCatalog.feelLookTiltSteps.forEach { step ->
++                val expanded = uiState.expandedStepId == step.id
++                Surface(
++                    shape = RoundedCornerShape(16.dp),
++                    color = if (expanded) SurfaceContainerLow else MaterialTheme.colorScheme.surfaceContainerLowest,
++                    border = BorderStroke(
++                        1.dp,
++                        if (expanded) EthioGreen else MaterialTheme.colorScheme.surfaceContainerHighest
++                    ),
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        .clip(RoundedCornerShape(16.dp))
++                        .clickable { onToggleStep(step.id) }
++                        .testTag("learn_step_${step.id}")
++                ) {
++                    Column(modifier = Modifier.padding(14.dp)) {
++                        Row(
++                            modifier = Modifier.fillMaxWidth(),
++                            verticalAlignment = Alignment.CenterVertically
++                        ) {
++                            Box(
++                                modifier = Modifier
++                                    .size(34.dp)
++                                    .clip(CircleShape)
++                                    .background(if (expanded) EthioGreen else EthioGoldContainer),
++                                contentAlignment = Alignment.Center
++                            ) {
++                                Text(
++                                    text = "${step.stepNumber}",
++                                    color = if (expanded) Color.White else Color.Black,
++                                    fontWeight = FontWeight.ExtraBold,
++                                    fontSize = 14.sp
++                                )
++                            }
++                            Spacer(modifier = Modifier.width(12.dp))
++                            Column(modifier = Modifier.weight(1f)) {
++                                Text(
++                                    text = if (isAm) step.badgeAm else step.badgeEn,
++                                    fontSize = 10.sp,
++                                    fontWeight = FontWeight.Bold,
++                                    color = EthioGreen
++                                )
++                                Text(
++                                    text = if (isAm) step.titleAm else step.titleEn,
++                                    fontWeight = FontWeight.Bold,
++                                    fontSize = 14.sp,
++                                    color = MaterialTheme.colorScheme.onSurface
++                                )
++                            }
++                            Icon(
++                                imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
++                                contentDescription = null,
++                                tint = MaterialTheme.colorScheme.onSurfaceVariant
++                            )
++                        }
++
++                        AnimatedVisibility(visible = expanded) {
++                            Column(modifier = Modifier.padding(top = 10.dp)) {
++                                Text(
++                                    text = if (isAm) step.summaryAm else step.summaryEn,
++                                    fontSize = 12.sp,
++                                    lineHeight = 17.sp,
++                                    color = MaterialTheme.colorScheme.onSurfaceVariant
++                                )
++                                Spacer(modifier = Modifier.height(10.dp))
++                                val points = if (isAm) step.checkPointsAm else step.checkPointsEn
++                                points.forEach { point ->
++                                    Row(
++                                        modifier = Modifier.padding(vertical = 4.dp),
++                                        verticalAlignment = Alignment.Top
++                                    ) {
++                                        Icon(
++                                            imageVector = Icons.Default.CheckCircle,
++                                            contentDescription = null,
++                                            tint = EthioGreen,
++                                            modifier = Modifier
++                                                .padding(top = 2.dp)
++                                                .size(15.dp)
++                                        )
++                                        Spacer(modifier = Modifier.width(8.dp))
++                                        Text(
++                                            text = point,
++                                            fontSize = 12.sp,
++                                            lineHeight = 16.sp,
++                                            color = MaterialTheme.colorScheme.onSurface
++                                        )
++                                    }
++                                }
++                            }
++                        }
++                    }
++                }
++            }
++        }
++
++        // Section 2: Series 2020 Denomination Quick Reference
++        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++            Text(
++                text = if (isAm) "የ2013/2020 የብር ኖቶች መለያ" else "Series 2020 Denomination Briefs",
++                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
++            )
++            LazyRow(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
++                items(PolicyCenterCatalog.denominationBriefs) { brief ->
++                    val accent = when (brief.denom) {
++                        200 -> Color(0xFFB37400)
++                        100 -> Color(0xFF005B96)
++                        50 -> Color(0xFFC04000)
++                        else -> EthioGreen
++                    }
++                    Surface(
++                        shape = RoundedCornerShape(16.dp),
++                        color = MaterialTheme.colorScheme.surfaceContainerLowest,
++                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainerHighest),
++                        modifier = Modifier.width(220.dp)
++                    ) {
++                        Column(modifier = Modifier.padding(14.dp)) {
++                            Row(
++                                modifier = Modifier.fillMaxWidth(),
++                                horizontalArrangement = Arrangement.SpaceBetween,
++                                verticalAlignment = Alignment.CenterVertically
++                            ) {
++                                Surface(color = accent, shape = RoundedCornerShape(8.dp)) {
++                                    Text(
++                                        text = "${brief.denom} ETB",
++                                        color = Color.White,
++                                        fontSize = 12.sp,
++                                        fontWeight = FontWeight.ExtraBold,
++                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
++                                    )
++                                }
++                                Text(
++                                    text = if (isAm) brief.colorNameAm else brief.colorNameEn,
++                                    fontSize = 11.sp,
++                                    fontWeight = FontWeight.SemiBold,
++                                    color = accent
++                                )
++                            }
++                            Spacer(modifier = Modifier.height(10.dp))
++                            Text(
++                                text = if (isAm) brief.frontMotifAm else brief.frontMotifEn,
++                                fontWeight = FontWeight.Bold,
++                                fontSize = 13.sp,
++                                color = MaterialTheme.colorScheme.onSurface
++                            )
++                            Spacer(modifier = Modifier.height(6.dp))
++                            Row(verticalAlignment = Alignment.CenterVertically) {
++                                Icon(
++                                    imageVector = Icons.Default.AccessibilityNew,
++                                    contentDescription = null,
++                                    tint = EthioGreen,
++                                    modifier = Modifier.size(14.dp)
++                                )
++                                Spacer(modifier = Modifier.width(4.dp))
++                                Text(
++                                    text = if (isAm) brief.tactileMarkAm else brief.tactileMarkEn,
++                                    fontSize = 11.sp,
++                                    lineHeight = 15.sp,
++                                    color = MaterialTheme.colorScheme.onSurfaceVariant
++                                )
++                            }
++                        }
++                    }
++                }
++            }
++        }
++
++        // Section 3: Interactive Safe Cash Handling Checklist
++        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
++            Row(
++                modifier = Modifier.fillMaxWidth(),
++                horizontalArrangement = Arrangement.SpaceBetween,
++                verticalAlignment = Alignment.CenterVertically
++            ) {
++                Text(
++                    text = if (isAm) "የጥሬ ገንዘብ አያያዝ ልምምድ" else "Safe Cash Handling Checklist",
++                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
++                )
++                Surface(color = BadgeAuthenticBg, shape = RoundedCornerShape(10.dp)) {
++                    Text(
++                        text = "${uiState.progress.completedHabits.size}/${PolicyCenterCatalog.handlingHabits.size}",
++                        color = EthioGreen,
++                        fontWeight = FontWeight.Bold,
++                        fontSize = 11.sp,
++                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
++                    )
++                }
++            }
++
++            PolicyCenterCatalog.handlingHabits.forEach { habit ->
++                val checked = habit.id in uiState.progress.completedHabits
++                Surface(
++                    shape = RoundedCornerShape(14.dp),
++                    color = if (checked) BadgeAuthenticBg.copy(alpha = 0.6f) else MaterialTheme.colorScheme.surfaceContainerLowest,
++                    border = BorderStroke(
++                        1.dp,
++                        if (checked) EthioGreen else MaterialTheme.colorScheme.surfaceContainerHighest
++                    ),
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        .clip(RoundedCornerShape(14.dp))
++                        .clickable { onToggleHabit(habit.id) }
++                        .testTag("habit_item_${habit.id}")
++                ) {
++                    Row(
++                        modifier = Modifier.padding(12.dp),
++                        verticalAlignment = Alignment.Top
++                    ) {
++                        Checkbox(
++                            checked = checked,
++                            onCheckedChange = { onToggleHabit(habit.id) },
++                            colors = CheckboxDefaults.colors(checkedColor = EthioGreen)
++                        )
++                        Spacer(modifier = Modifier.width(6.dp))
++                        Column(modifier = Modifier.weight(1f).padding(top = 6.dp)) {
++                            Text(
++                                text = if (isAm) habit.titleAm else habit.titleEn,
++                                fontWeight = FontWeight.Bold,
++                                fontSize = 13.sp,
++                                color = MaterialTheme.colorScheme.onSurface
++                            )
++                            Spacer(modifier = Modifier.height(3.dp))
++                            Text(
++                                text = if (isAm) habit.detailAm else habit.detailEn,
++                                fontSize = 11.sp,
++                                lineHeight = 15.sp,
++                                color = MaterialTheme.colorScheme.onSurfaceVariant
++                            )
++                        }
++                    }
++                }
++            }
++        }
++
++        // CTA to Quiz
++        Button(
++            onClick = onStartQuiz,
++            colors = ButtonDefaults.buttonColors(containerColor = EthioGreen),
++            shape = RoundedCornerShape(14.dp),
++            modifier = Modifier
++                .fillMaxWidth()
++                .height(50.dp)
++                .testTag("learn_to_quiz_button")
++        ) {
++            Icon(Icons.Default.Quiz, contentDescription = null, tint = Color.White)
++            Spacer(modifier = Modifier.width(8.dp))
++            Text(
++                text = if (isAm) "እውቀትዎን በጥያቄ ይፈትሹ" else "Test Your Awareness (6-Question Quiz)",
++                color = Color.White,
++                fontWeight = FontWeight.Bold,
++                fontSize = 13.sp
++            )
++        }
++    }
++}
++
++@Composable
++fun LawsAndPolicyContent(
++    uiState: PolicyCenterUiState,
++    isAm: Boolean,
++    onSearchChange: (String) -> Unit,
++    onCategorySelected: (PolicyCategory) -> Unit,
++    onTogglePolicyExpanded: (String) -> Unit,
++    onTogglePolicyAcknowledged: (String) -> Unit,
++    onDialPolice: () -> Unit,
++    onNavigateToReport: () -> Unit
++) {
++    val filteredPolicies = PolicyCenterCatalog.policyDirectives.filter { item ->
++        val matchesCat = uiState.selectedCategory == PolicyCategory.ALL || item.category == uiState.selectedCategory
++        val q = uiState.searchQuery.trim().lowercase()
++        val matchesQuery = q.isEmpty() ||
++            item.titleEn.lowercase().contains(q) ||
++            item.titleAm.lowercase().contains(q) ||
++            item.summaryEn.lowercase().contains(q) ||
++            item.summaryAm.lowercase().contains(q) ||
++            item.codeRef.lowercase().contains(q)
++        matchesCat && matchesQuery
++    }
++
++    Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
++        // 5-Step Counterfeit Encounter Protocol Banner
++        Surface(
++            shape = RoundedCornerShape(16.dp),
++            color = Color(0xFF13261B),
++            border = BorderStroke(1.dp, Color(0x556FDD79)),
++            modifier = Modifier.fillMaxWidth()
++        ) {
++            Column(modifier = Modifier.padding(14.dp)) {
++                Row(verticalAlignment = Alignment.CenterVertically) {
++                    Icon(Icons.Default.Gavel, contentDescription = null, tint = Color(0xFFFEDF10), modifier = Modifier.size(18.dp))
++                    Spacer(modifier = Modifier.width(8.dp))
++                    Text(
++                        text = if (isAm) "ሐሰተኛ ብር ሲያጋጥም የሚደረጉ 5 እርምጃዎች" else "5-Step Counterfeit Encounter Protocol",
++                        color = Color.White,
++                        fontWeight = FontWeight.Bold,
++                        fontSize = 14.sp
++                    )
++                }
++                Spacer(modifier = Modifier.height(10.dp))
++                PolicyCenterCatalog.encounterProtocolSteps.forEach { step ->
++                    Row(
++                        modifier = Modifier.padding(vertical = 4.dp),
++                        verticalAlignment = Alignment.Top
++                    ) {
++                        Box(
++                            modifier = Modifier
++                                .size(22.dp)
++                                .clip(CircleShape)
++                                .background(Color(0x33FEDF10)),
++                            contentAlignment = Alignment.Center
++                        ) {
++                            Text(
++                                text = "${step.step}",
++                                color = Color(0xFFFEDF10),
++                                fontSize = 11.sp,
++                                fontWeight = FontWeight.Bold
++                            )
++                        }
++                        Spacer(modifier = Modifier.width(8.dp))
++                        Column(modifier = Modifier.weight(1f)) {
++                            Text(
++                                text = if (isAm) step.titleAm else step.titleEn,
++                                color = Color.White,
++                                fontWeight = FontWeight.SemiBold,
++                                fontSize = 12.sp
++                            )
++                            Text(
++                                text = if (isAm) step.descAm else step.descEn,
++                                color = Color(0xFFC8DCD0),
++                                fontSize = 11.sp,
++                                lineHeight = 15.sp
++                            )
++                        }
++                    }
++                }
++                Spacer(modifier = Modifier.height(10.dp))
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    horizontalArrangement = Arrangement.spacedBy(8.dp)
++                ) {
++                    Button(
++                        onClick = onDialPolice,
++                        colors = ButtonDefaults.buttonColors(containerColor = EthioRed),
++                        shape = RoundedCornerShape(10.dp),
++                        modifier = Modifier
++                            .weight(1f)
++                            .height(48.dp)
++                            .testTag("policy_dial_police_button")
++                    ) {
++                        Icon(Icons.Default.Phone, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
++                        Spacer(modifier = Modifier.width(4.dp))
++                        Text(if (isAm) "991 / 8044" else "Dial 991", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
++                    }
++                    OutlinedButton(
++                        onClick = onNavigateToReport,
++                        border = BorderStroke(1.dp, Color(0xFF6FDD79)),
++                        shape = RoundedCornerShape(10.dp),
++                        modifier = Modifier
++                            .weight(1f)
++                            .height(48.dp)
++                            .testTag("policy_report_incident_button")
++                    ) {
++                        Icon(Icons.Default.ReportProblem, contentDescription = null, tint = Color(0xFF6FDD79), modifier = Modifier.size(16.dp))
++                        Spacer(modifier = Modifier.width(4.dp))
++                        Text(if (isAm) "ሪፖርት አድርግ" else "Report Note", color = Color(0xFF6FDD79), fontSize = 12.sp, fontWeight = FontWeight.Bold)
++                    }
++                }
++            }
++        }
++
++        // Search policies
++        OutlinedTextField(
++            value = uiState.searchQuery,
++            onValueChange = onSearchChange,
++            placeholder = {
++                Text(
++                    if (isAm) "ህግ፣ አዋጅ ወይም ጥያቄ ይፈልጉ..." else "Search proclamations, merchant duties, FAQs...",
++                    fontSize = 13.sp
++                )
++            },
++            leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search Policy") },
++            trailingIcon = {
++                if (uiState.searchQuery.isNotEmpty()) {
++                    IconButton(onClick = { onSearchChange("") }) {
++                        Icon(Icons.Default.Close, contentDescription = "Clear Search")
++                    }
++                }
++            },
++            singleLine = true,
++            shape = RoundedCornerShape(14.dp),
++            modifier = Modifier
++                .fillMaxWidth()
++                .testTag("policy_search_input")
++        )
++
++        // Category Filter Chips
++        LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
++            items(PolicyCategory.entries) { category ->
++                val selected = uiState.selectedCategory == category
++                FilterChip(
++                    selected = selected,
++                    onClick = { onCategorySelected(category) },
++                    label = {
++                        Text(
++                            text = if (isAm) category.labelAm else category.labelEn,
++                            fontSize = 12.sp,
++                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
++                        )
++                    },
++                    colors = FilterChipDefaults.filterChipColors(
++                        selectedContainerColor = EthioGreen,
++                        selectedLabelColor = Color.White
++                    ),
++                    modifier = Modifier.testTag("policy_filter_${category.name.lowercase()}")
++                )
++            }
++        }
++
++        if (filteredPolicies.isEmpty()) {
++            Surface(
++                shape = RoundedCornerShape(14.dp),
++                color = MaterialTheme.colorScheme.surfaceContainerLow,
++                modifier = Modifier.fillMaxWidth()
++            ) {
++                Column(
++                    modifier = Modifier.padding(24.dp),
++                    horizontalAlignment = Alignment.CenterHorizontally
++                ) {
++                    Icon(Icons.Default.Policy, contentDescription = null, tint = MaterialTheme.colorScheme.outline, modifier = Modifier.size(32.dp))
++                    Spacer(modifier = Modifier.height(8.dp))
++                    Text(
++                        text = if (isAm) "ምንም የሚዛመድ መመሪያ አልተገኘም" else "No matching directives found",
++                        fontWeight = FontWeight.Bold,
++                        fontSize = 14.sp
++                    )
++                }
++            }
++        } else {
++            filteredPolicies.forEach { directive ->
++                PolicyDirectiveCard(
++                    directive = directive,
++                    expanded = uiState.expandedPolicyId == directive.id,
++                    acknowledged = directive.id in uiState.progress.acknowledgedPolicies,
++                    isAm = isAm,
++                    onToggleExpand = { onTogglePolicyExpanded(directive.id) },
++                    onToggleAcknowledge = { onTogglePolicyAcknowledged(directive.id) }
++                )
++            }
++        }
++    }
++}
++
++@Composable
++private fun PolicyDirectiveCard(
++    directive: PolicyDirectiveItem,
++    expanded: Boolean,
++    acknowledged: Boolean,
++    isAm: Boolean,
++    onToggleExpand: () -> Unit,
++    onToggleAcknowledge: () -> Unit
++) {
++    val isLaw = directive.category == PolicyCategory.LAW
++    Surface(
++        shape = RoundedCornerShape(16.dp),
++        color = MaterialTheme.colorScheme.surfaceContainerLowest,
++        border = BorderStroke(
++            1.dp,
++            if (acknowledged) EthioGreen else MaterialTheme.colorScheme.surfaceContainerHighest
++        ),
++        modifier = Modifier
++            .fillMaxWidth()
++            .clip(RoundedCornerShape(16.dp))
++            .clickable { onToggleExpand() }
++            .testTag("policy_card_${directive.id}")
++    ) {
++        Column(modifier = Modifier.padding(14.dp)) {
++            Row(
++                modifier = Modifier.fillMaxWidth(),
++                horizontalArrangement = Arrangement.SpaceBetween,
++                verticalAlignment = Alignment.CenterVertically
++            ) {
++                Surface(
++                    shape = RoundedCornerShape(8.dp),
++                    color = if (isLaw) BadgeCounterfeitBg else BadgeAuthenticBg
++                ) {
++                    Text(
++                        text = if (isAm) directive.severityLabelAm else directive.severityLabelEn,
++                        color = if (isLaw) EthioRed else EthioGreen,
++                        fontSize = 10.sp,
++                        fontWeight = FontWeight.Bold,
++                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
++                    )
++                }
++                Text(
++                    text = directive.codeRef,
++                    fontSize = 10.sp,
++                    fontWeight = FontWeight.SemiBold,
++                    color = MaterialTheme.colorScheme.outline
++                )
++            }
++
++            Spacer(modifier = Modifier.height(8.dp))
++
++            Row(
++                modifier = Modifier.fillMaxWidth(),
++                verticalAlignment = Alignment.CenterVertically
++            ) {
++                Text(
++                    text = if (isAm) directive.titleAm else directive.titleEn,
++                    fontWeight = FontWeight.Bold,
++                    fontSize = 14.sp,
++                    modifier = Modifier.weight(1f)
++                )
++                Icon(
++                    imageVector = if (expanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
++                    contentDescription = null,
++                    tint = MaterialTheme.colorScheme.onSurfaceVariant
++                )
++            }
++
++            Spacer(modifier = Modifier.height(4.dp))
++
++            Text(
++                text = if (isAm) directive.summaryAm else directive.summaryEn,
++                fontSize = 12.sp,
++                lineHeight = 16.sp,
++                color = MaterialTheme.colorScheme.onSurfaceVariant
++            )
++
++            AnimatedVisibility(visible = expanded) {
++                Column(modifier = Modifier.padding(top = 10.dp)) {
++                    val bullets = if (isAm) directive.bulletsAm else directive.bulletsEn
++                    bullets.forEach { bullet ->
++                        Row(
++                            modifier = Modifier.padding(vertical = 3.dp),
++                            verticalAlignment = Alignment.Top
++                        ) {
++                            Text("•", color = EthioGreen, fontWeight = FontWeight.Bold, fontSize = 13.sp)
++                            Spacer(modifier = Modifier.width(6.dp))
++                            Text(
++                                text = bullet,
++                                fontSize = 12.sp,
++                                lineHeight = 16.sp,
++                                color = MaterialTheme.colorScheme.onSurface
++                            )
++                        }
++                    }
++
++                    Spacer(modifier = Modifier.height(10.dp))
++
++                    OutlinedButton(
++                        onClick = onToggleAcknowledge,
++                        border = BorderStroke(1.dp, if (acknowledged) EthioGreen else MaterialTheme.colorScheme.outlineVariant),
++                        shape = RoundedCornerShape(10.dp),
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .height(48.dp)
++                            .testTag("ack_policy_${directive.id}")
++                    ) {
++                        Icon(
++                            imageVector = if (acknowledged) Icons.Default.CheckCircle else Icons.Default.RadioButtonUnchecked,
++                            contentDescription = null,
++                            tint = if (acknowledged) EthioGreen else MaterialTheme.colorScheme.onSurfaceVariant,
++                            modifier = Modifier.size(16.dp)
++                        )
++                        Spacer(modifier = Modifier.width(6.dp))
++                        Text(
++                            text = if (acknowledged) {
++                                if (isAm) "ተነቧል እና ተረድቻለሁ" else "Read & Acknowledged"
++                            } else {
++                                if (isAm) "መመሪያውን እንደተረዱ ምልክት ያድርጉ" else "Mark Directive Understood"
++                            },
++                            color = if (acknowledged) EthioGreen else MaterialTheme.colorScheme.onSurface,
++                            fontWeight = FontWeight.Bold,
++                            fontSize = 12.sp
++                        )
++                    }
++                }
++            }
++        }
++    }
++}
++
++@Composable
++fun AwarenessQuizContent(
++    uiState: PolicyCenterUiState,
++    isAm: Boolean,
++    onSelectOption: (Int) -> Unit,
++    onSubmitAnswer: () -> Unit,
++    onNextQuestion: () -> Unit,
++    onRestartQuiz: () -> Unit,
++    onOpenScanner: () -> Unit
++) {
++    val questions = PolicyCenterCatalog.quizQuestions
++    if (uiState.quizFinished) {
++        val total = questions.size
++        val passed = uiState.currentScore >= 4
++        Surface(
++            shape = RoundedCornerShape(20.dp),
++            color = if (passed) Color(0xFF063714) else Color(0xFF3E2723),
++            modifier = Modifier
++                .fillMaxWidth()
++                .testTag("quiz_completion_card")
++        ) {
++            Column(
++                modifier = Modifier.padding(22.dp),
++                horizontalAlignment = Alignment.CenterHorizontally
++            ) {
++                Box(
++                    modifier = Modifier
++                        .size(64.dp)
++                        .clip(CircleShape)
++                        .background(Color(0x33FEDF10)),
++                    contentAlignment = Alignment.Center
++                ) {
++                    Icon(
++                        imageVector = if (passed) Icons.Default.WorkspacePremium else Icons.Default.School,
++                        contentDescription = null,
++                        tint = Color(0xFFFEDF10),
++                        modifier = Modifier.size(34.dp)
++                    )
++                }
++                Spacer(modifier = Modifier.height(12.dp))
++                Text(
++                    text = if (passed) {
++                        if (isAm) "የተረጋገጠ የገንዘብ ጥበቃ አጋር" else "Certified Currency Defender"
++                    } else {
++                        if (isAm) "ጥሩ ሙከራ — እንደገና ይለማመዱ" else "Keep Practicing NBE Guidelines"
++                    },
++                    color = Color.White,
++                    fontWeight = FontWeight.ExtraBold,
++                    fontSize = 18.sp
++                )
++                Spacer(modifier = Modifier.height(6.dp))
++                Text(
++                    text = if (isAm) {
++                        "ውጤትዎ: ${uiState.currentScore} ከ $total"
++                    } else {
++                        "Your Score: ${uiState.currentScore} / $total"
++                    },
++                    color = Color(0xFFFEDF10),
++                    fontWeight = FontWeight.Bold,
++                    fontSize = 15.sp
++                )
++                Spacer(modifier = Modifier.height(8.dp))
++                Text(
++                    text = if (isAm) {
++                        "ምርጥ ውጤትዎ (${uiState.progress.bestQuizScore}/$total) በመሣሪያዎ ላይ ተቀምጧል።"
++                    } else {
++                        "Your best score (${uiState.progress.bestQuizScore}/$total) is saved to your readiness profile."
++                    },
++                    color = Color(0xFFDDEEE1),
++                    fontSize = 12.sp
++                )
++                Spacer(modifier = Modifier.height(16.dp))
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    horizontalArrangement = Arrangement.spacedBy(10.dp)
++                ) {
++                    OutlinedButton(
++                        onClick = onRestartQuiz,
++                        border = BorderStroke(1.dp, Color.White),
++                        shape = RoundedCornerShape(12.dp),
++                        modifier = Modifier
++                            .weight(1f)
++                            .height(48.dp)
++                            .testTag("quiz_retake_button")
++                    ) {
++                        Text(if (isAm) "እንደገና ጀምር" else "Retake Quiz", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 12.sp)
++                    }
++                    Button(
++                        onClick = onOpenScanner,
++                        colors = ButtonDefaults.buttonColors(containerColor = EthioGoldContainer),
++                        shape = RoundedCornerShape(12.dp),
++                        modifier = Modifier
++                            .weight(1f)
++                            .height(48.dp)
++                            .testTag("quiz_open_scanner_button")
++                    ) {
++                        Text(if (isAm) "ኖት ይቃኙ" else "Scan a Note", color = Color.Black, fontWeight = FontWeight.Bold, fontSize = 12.sp)
++                    }
++                }
++            }
++        }
++        return
++    }
++
++    val question = questions[uiState.currentQuestionIndex]
++    val options = if (isAm) question.optionsAm else question.optionsEn
++
++    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
++        // Question Progress Header
++        Surface(
++            shape = RoundedCornerShape(14.dp),
++            color = MaterialTheme.colorScheme.surfaceContainerLow,
++            modifier = Modifier.fillMaxWidth()
++        ) {
++            Column(modifier = Modifier.padding(12.dp)) {
++                Row(
++                    modifier = Modifier.fillMaxWidth(),
++                    horizontalArrangement = Arrangement.SpaceBetween,
++                    verticalAlignment = Alignment.CenterVertically
++                ) {
++                    Text(
++                        text = if (isAm) "ጥያቄ ${uiState.currentQuestionIndex + 1} / ${questions.size}" else "Question ${uiState.currentQuestionIndex + 1} of ${questions.size}",
++                        fontWeight = FontWeight.Bold,
++                        fontSize = 12.sp,
++                        color = EthioGreen
++                    )
++                    Surface(color = SurfaceContainerHigh, shape = RoundedCornerShape(8.dp)) {
++                        Text(
++                            text = question.referenceTag,
++                            fontSize = 10.sp,
++                            fontWeight = FontWeight.SemiBold,
++                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
++                        )
++                    }
++                }
++                Spacer(modifier = Modifier.height(8.dp))
++                LinearProgressIndicator(
++                    progress = { (uiState.currentQuestionIndex + 1).toFloat() / questions.size },
++                    color = EthioGreen,
++                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
++                    modifier = Modifier
++                        .fillMaxWidth()
++                        .height(6.dp)
++                        .clip(RoundedCornerShape(3.dp))
++                )
++            }
++        }
++
++        // Question Card
++        Surface(
++            shape = RoundedCornerShape(16.dp),
++            color = MaterialTheme.colorScheme.surfaceContainerLowest,
++            border = BorderStroke(1.dp, MaterialTheme.colorScheme.surfaceContainerHighest),
++            modifier = Modifier.fillMaxWidth()
++        ) {
++            Column(modifier = Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
++                Text(
++                    text = if (isAm) question.questionAm else question.questionEn,
++                    fontWeight = FontWeight.Bold,
++                    fontSize = 15.sp,
++                    lineHeight = 21.sp
++                )
++
++                options.forEachIndexed { idx, optionText ->
++                    val isSelected = uiState.selectedOptionIndex == idx
++                    val isCorrectOption = idx == question.correctIndex
++                    val borderColor = when {
++                        uiState.isAnswerSubmitted && isCorrectOption -> EthioGreen
++                        uiState.isAnswerSubmitted && isSelected && !isCorrectOption -> EthioRed
++                        isSelected -> EthioGreen
++                        else -> MaterialTheme.colorScheme.surfaceContainerHighest
++                    }
++                    val bgColor = when {
++                        uiState.isAnswerSubmitted && isCorrectOption -> BadgeAuthenticBg
++                        uiState.isAnswerSubmitted && isSelected && !isCorrectOption -> BadgeCounterfeitBg
++                        isSelected -> SurfaceContainerLow
++                        else -> MaterialTheme.colorScheme.surfaceContainerLowest
++                    }
++
++                    Surface(
++                        shape = RoundedCornerShape(12.dp),
++                        color = bgColor,
++                        border = BorderStroke(1.5.dp, borderColor),
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .clip(RoundedCornerShape(12.dp))
++                            .clickable(enabled = !uiState.isAnswerSubmitted) { onSelectOption(idx) }
++                            .testTag("quiz_option_$idx")
++                    ) {
++                        Row(
++                            modifier = Modifier.padding(12.dp),
++                            verticalAlignment = Alignment.CenterVertically
++                        ) {
++                            RadioButton(
++                                selected = isSelected,
++                                onClick = { if (!uiState.isAnswerSubmitted) onSelectOption(idx) },
++                                colors = RadioButtonDefaults.colors(
++                                    selectedColor = if (uiState.isAnswerSubmitted && !isCorrectOption) EthioRed else EthioGreen
++                                )
++                            )
++                            Spacer(modifier = Modifier.width(6.dp))
++                            Text(
++                                text = optionText,
++                                fontSize = 13.sp,
++                                lineHeight = 18.sp,
++                                color = MaterialTheme.colorScheme.onSurface,
++                                modifier = Modifier.weight(1f)
++                            )
++                        }
++                    }
++                }
++
++                AnimatedVisibility(visible = uiState.isAnswerSubmitted) {
++                    val isCorrect = uiState.selectedOptionIndex == question.correctIndex
++                    Surface(
++                        shape = RoundedCornerShape(12.dp),
++                        color = if (isCorrect) BadgeAuthenticBg else BadgeCounterfeitBg,
++                        border = BorderStroke(1.dp, if (isCorrect) EthioGreen else EthioRed)
++                    ) {
++                        Row(modifier = Modifier.padding(12.dp), verticalAlignment = Alignment.Top) {
++                            Icon(
++                                imageVector = if (isCorrect) Icons.Default.CheckCircle else Icons.Default.Info,
++                                contentDescription = null,
++                                tint = if (isCorrect) EthioGreen else EthioRed,
++                                modifier = Modifier.size(18.dp)
++                            )
++                            Spacer(modifier = Modifier.width(8.dp))
++                            Column {
++                                Text(
++                                    text = if (isCorrect) {
++                                        if (isAm) "ትክክለኛ መልስ!" else "Correct!"
++                                    } else {
++                                        if (isAm) "ትክክለኛው መመሪያ:" else "Policy Explanation:"
++                                    },
++                                    fontWeight = FontWeight.Bold,
++                                    fontSize = 12.sp,
++                                    color = if (isCorrect) EthioGreen else EthioRed
++                                )
++                                Spacer(modifier = Modifier.height(2.dp))
++                                Text(
++                                    text = if (isAm) question.explanationAm else question.explanationEn,
++                                    fontSize = 12.sp,
++                                    lineHeight = 16.sp,
++                                    color = MaterialTheme.colorScheme.onSurface
++                                )
++                            }
++                        }
++                    }
++                }
++
++                if (!uiState.isAnswerSubmitted) {
++                    Button(
++                        onClick = onSubmitAnswer,
++                        enabled = uiState.selectedOptionIndex != null,
++                        colors = ButtonDefaults.buttonColors(containerColor = EthioGreen),
++                        shape = RoundedCornerShape(12.dp),
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .height(48.dp)
++                            .testTag("quiz_submit_button")
++                    ) {
++                        Text(
++                            text = if (isAm) "መልስ አረጋግጥ" else "Check Answer",
++                            fontWeight = FontWeight.Bold,
++                            fontSize = 13.sp
++                        )
++                    }
++                } else {
++                    Button(
++                        onClick = onNextQuestion,
++                        colors = ButtonDefaults.buttonColors(containerColor = EthioGreen),
++                        shape = RoundedCornerShape(12.dp),
++                        modifier = Modifier
++                            .fillMaxWidth()
++                            .height(48.dp)
++                            .testTag("quiz_next_button")
++                    ) {
++                        Text(
++                            text = if (uiState.currentQuestionIndex + 1 >= questions.size) {
++                                if (isAm) "ውጤት ይመልከቱ" else "Finish & See Score"
++                            } else {
++                                if (isAm) "ቀጣይ ጥያቄ" else "Next Question"
++                            },
++                            fontWeight = FontWeight.Bold,
++                            fontSize = 13.sp
++                        )
++                    }
++                }
++            }
++        }
++    }
++}
+diff --git a/app/src/main/java/com/example/presentation/screens/policy/PolicyCenterViewModel.kt b/app/src/main/java/com/example/presentation/screens/policy/PolicyCenterViewModel.kt
+new file mode 100644
+index 0000000..83647f8
+--- /dev/null
++++ b/app/src/main/java/com/example/presentation/screens/policy/PolicyCenterViewModel.kt
+@@ -0,0 +1,189 @@
++package com.example.presentation.screens.policy
++
++import androidx.lifecycle.ViewModel
++import androidx.lifecycle.ViewModelProvider
++import androidx.lifecycle.viewModelScope
++import com.example.data.local.PolicyProgressSnapshot
++import com.example.data.local.PolicyProgressStore
++import com.example.domain.model.PolicyCategory
++import com.example.domain.model.PolicyCenterCatalog
++import kotlinx.coroutines.flow.MutableStateFlow
++import kotlinx.coroutines.flow.SharingStarted
++import kotlinx.coroutines.flow.StateFlow
++import kotlinx.coroutines.flow.combine
++import kotlinx.coroutines.flow.stateIn
++import kotlinx.coroutines.flow.update
++
++enum class PolicyCenterTab {
++    LEARN,
++    POLICY,
++    QUIZ
++}
++
++data class PolicyCenterUiState(
++    val selectedTab: PolicyCenterTab = PolicyCenterTab.LEARN,
++    val searchQuery: String = "",
++    val selectedCategory: PolicyCategory = PolicyCategory.ALL,
++    val expandedStepId: String = "step_feel",
++    val expandedPolicyId: String? = "pol_proc_1110",
++    val progress: PolicyProgressSnapshot = PolicyProgressSnapshot(),
++    val currentQuestionIndex: Int = 0,
++    val selectedOptionIndex: Int? = null,
++    val isAnswerSubmitted: Boolean = false,
++    val currentScore: Int = 0,
++    val quizFinished: Boolean = false
++) {
++    val readinessPercent: Int
++        get() {
++            val totalHabits = PolicyCenterCatalog.handlingHabits.size
++            val totalPolicies = PolicyCenterCatalog.policyDirectives.size
++            val totalQuestions = PolicyCenterCatalog.quizQuestions.size
++            val habitPoints = progress.completedHabits.size.toFloat() / totalHabits
++            val policyPoints = progress.acknowledgedPolicies.size.toFloat() / totalPolicies
++            val quizPoints = if (progress.quizCompleted) {
++                (progress.bestQuizScore.toFloat() / totalQuestions).coerceIn(0.4f, 1f)
++            } else {
++                0f
++            }
++            return (((habitPoints * 0.35f) + (policyPoints * 0.35f) + (quizPoints * 0.30f)) * 100f)
++                .toInt()
++                .coerceIn(0, 100)
++        }
++}
++
++private data class LocalCenterControls(
++    val selectedTab: PolicyCenterTab = PolicyCenterTab.LEARN,
++    val searchQuery: String = "",
++    val selectedCategory: PolicyCategory = PolicyCategory.ALL,
++    val expandedStepId: String = "step_feel",
++    val expandedPolicyId: String? = "pol_proc_1110",
++    val currentQuestionIndex: Int = 0,
++    val selectedOptionIndex: Int? = null,
++    val isAnswerSubmitted: Boolean = false,
++    val currentScore: Int = 0,
++    val quizFinished: Boolean = false
++)
++
++class PolicyCenterViewModel(
++    private val progressStore: PolicyProgressStore,
++    initialTab: PolicyCenterTab = PolicyCenterTab.LEARN
++) : ViewModel() {
++
++    private val controls = MutableStateFlow(LocalCenterControls(selectedTab = initialTab))
++
++    val uiState: StateFlow<PolicyCenterUiState> = combine(
++        controls,
++        progressStore.progress
++    ) { ctrl, prog ->
++        PolicyCenterUiState(
++            selectedTab = ctrl.selectedTab,
++            searchQuery = ctrl.searchQuery,
++            selectedCategory = ctrl.selectedCategory,
++            expandedStepId = ctrl.expandedStepId,
++            expandedPolicyId = ctrl.expandedPolicyId,
++            progress = prog,
++            currentQuestionIndex = ctrl.currentQuestionIndex,
++            selectedOptionIndex = ctrl.selectedOptionIndex,
++            isAnswerSubmitted = ctrl.isAnswerSubmitted,
++            currentScore = ctrl.currentScore,
++            quizFinished = ctrl.quizFinished
++        )
++    }.stateIn(
++        scope = viewModelScope,
++        started = SharingStarted.WhileSubscribed(5_000),
++        initialValue = PolicyCenterUiState(
++            selectedTab = initialTab,
++            progress = progressStore.progress.value
++        )
++    )
++
++    fun selectTab(tab: PolicyCenterTab) {
++        controls.update { it.copy(selectedTab = tab) }
++    }
++
++    fun updateSearchQuery(query: String) {
++        controls.update { it.copy(searchQuery = query) }
++    }
++
++    fun selectCategory(category: PolicyCategory) {
++        controls.update { it.copy(selectedCategory = category) }
++    }
++
++    fun toggleLearnStep(stepId: String) {
++        controls.update {
++            it.copy(expandedStepId = if (it.expandedStepId == stepId) "" else stepId)
++        }
++    }
++
++    fun togglePolicyExpanded(policyId: String) {
++        controls.update {
++            it.copy(expandedPolicyId = if (it.expandedPolicyId == policyId) null else policyId)
++        }
++    }
++
++    fun toggleHabit(habitId: String) {
++        progressStore.toggleHabit(habitId)
++    }
++
++    fun togglePolicyAcknowledged(policyId: String) {
++        progressStore.togglePolicyAcknowledged(policyId)
++    }
++
++    fun selectQuizOption(index: Int) {
++        if (controls.value.isAnswerSubmitted) return
++        controls.update { it.copy(selectedOptionIndex = index) }
++    }
++
++    fun submitQuizAnswer() {
++        val current = controls.value
++        val selected = current.selectedOptionIndex ?: return
++        if (current.isAnswerSubmitted) return
++        val question = PolicyCenterCatalog.quizQuestions.getOrNull(current.currentQuestionIndex) ?: return
++        val isCorrect = selected == question.correctIndex
++        controls.update {
++            it.copy(
++                isAnswerSubmitted = true,
++                currentScore = if (isCorrect) it.currentScore + 1 else it.currentScore
++            )
++        }
++    }
++
++    fun nextQuizQuestion() {
++        val current = controls.value
++        val total = PolicyCenterCatalog.quizQuestions.size
++        if (current.currentQuestionIndex + 1 >= total) {
++            progressStore.recordQuizCompletion(current.currentScore)
++            controls.update { it.copy(quizFinished = true) }
++        } else {
++            controls.update {
++                it.copy(
++                    currentQuestionIndex = it.currentQuestionIndex + 1,
++                    selectedOptionIndex = null,
++                    isAnswerSubmitted = false
++                )
++            }
++        }
++    }
++
++    fun restartQuiz() {
++        controls.update {
++            it.copy(
++                currentQuestionIndex = 0,
++                selectedOptionIndex = null,
++                isAnswerSubmitted = false,
++                currentScore = 0,
++                quizFinished = false
++            )
++        }
++    }
++
++    class Factory(
++        private val progressStore: PolicyProgressStore,
++        private val initialTab: PolicyCenterTab = PolicyCenterTab.LEARN
++    ) : ViewModelProvider.Factory {
++        @Suppress("UNCHECKED_CAST")
++        override fun <T : ViewModel> create(modelClass: Class<T>): T {
++            return PolicyCenterViewModel(progressStore, initialTab) as T
++        }
++    }
++}
+diff --git a/app/src/main/java/com/example/presentation/screens/report/IncidentReportScreen.kt b/app/src/main/java/com/example/presentation/screens/report/IncidentReportScreen.kt
+index c572bab..9d12e90 100644
+--- a/app/src/main/java/com/example/presentation/screens/report/IncidentReportScreen.kt
++++ b/app/src/main/java/com/example/presentation/screens/report/IncidentReportScreen.kt
+@@ -31,7 +31,7 @@ import com.example.presentation.localization.LocalAppLanguage
+ import com.example.ui.theme.*
+ import kotlinx.coroutines.Dispatchers
+ import kotlinx.coroutines.launch
+-import androidx.compose.ui.platform.LocalContext
++import kotlinx.coroutines.withContext
+ import com.example.presentation.components.LocationPermissionStatus
+ import com.example.presentation.components.PermissionNotice
+ import com.example.presentation.components.getCurrentLatLng
+@@ -66,7 +66,6 @@ fun IncidentReportScreen(
+     var isBuildingPdf by remember { mutableStateOf(false) }
+ 
+     // --- Real GPS for the report ---
+-    val context = LocalContext.current
+     var gpsLocation by remember { mutableStateOf<Pair<Double, Double>?>(null) }
+     var locationProblem by remember { mutableStateOf<String?>(null) }
+     var locationPermanentlyDenied by remember { mutableStateOf(false) }
+diff --git a/app/src/main/java/com/example/presentation/screens/result/InspectionResultScreen.kt b/app/src/main/java/com/example/presentation/screens/result/InspectionResultScreen.kt
+index 2a940aa..2d60f21 100644
+--- a/app/src/main/java/com/example/presentation/screens/result/InspectionResultScreen.kt
++++ b/app/src/main/java/com/example/presentation/screens/result/InspectionResultScreen.kt
+@@ -54,6 +54,7 @@ fun InspectionResultScreen(
+     result: ClassificationResult,
+     onScanNext: () -> Unit,
+     onBroadcastHeatmap: () -> Unit,
++    onOpenPolicyCenter: () -> Unit = {},
+     onBackClick: () -> Unit
+ ) {
+     val context = LocalContext.current
+@@ -724,6 +725,32 @@ fun InspectionResultScreen(
+                                 modifier = Modifier.padding(8.dp)
+                             )
+                         }
++
++                        Spacer(modifier = Modifier.height(10.dp))
++
++                        OutlinedButton(
++                            onClick = onOpenPolicyCenter,
++                            border = androidx.compose.foundation.BorderStroke(1.dp, if (isGenuine) EthioGreen else EthioRed),
++                            shape = RoundedCornerShape(10.dp),
++                            modifier = Modifier
++                                .fillMaxWidth()
++                                .height(48.dp)
++                                .testTag("result_open_policy_center_button")
++                        ) {
++                            Icon(
++                                Icons.Default.Policy,
++                                contentDescription = null,
++                                tint = if (isGenuine) EthioGreen else EthioRed,
++                                modifier = Modifier.size(16.dp)
++                            )
++                            Spacer(modifier = Modifier.width(6.dp))
++                            Text(
++                                text = if (isAm) "የህግና የግንዛቤ ማዕከልን ይክፈቱ" else "Open Learn & Policy Center",
++                                color = if (isGenuine) EthioGreen else EthioRed,
++                                fontWeight = FontWeight.Bold,
++                                fontSize = 12.sp
++                            )
++                        }
+                     }
+                 }
+             }
+diff --git a/app/src/test/java/com/example/PolicyCenterTest.kt b/app/src/test/java/com/example/PolicyCenterTest.kt
+new file mode 100644
+index 0000000..316bbd2
+--- /dev/null
++++ b/app/src/test/java/com/example/PolicyCenterTest.kt
+@@ -0,0 +1,39 @@
++package com.example
++
++import com.example.domain.model.PolicyCategory
++import com.example.domain.model.PolicyCenterCatalog
++import org.junit.Assert.assertEquals
++import org.junit.Assert.assertTrue
++import org.junit.Test
++
++class PolicyCenterTest {
++
++    @Test
++    fun `feel look tilt steps are complete and bilingual`() {
++        assertEquals(3, PolicyCenterCatalog.feelLookTiltSteps.size)
++        PolicyCenterCatalog.feelLookTiltSteps.forEach { step ->
++            assertTrue(step.titleEn.isNotBlank() && step.titleAm.isNotBlank())
++            assertTrue(step.checkPointsEn.isNotEmpty() && step.checkPointsAm.isNotEmpty())
++        }
++    }
++
++    @Test
++    fun `policy directives cover law protocol merchant and faq with unique ids`() {
++        val ids = PolicyCenterCatalog.policyDirectives.map { it.id }
++        assertEquals(ids.size, ids.toSet().size)
++        assertTrue(PolicyCenterCatalog.policyDirectives.any { it.category == PolicyCategory.LAW })
++        assertTrue(PolicyCenterCatalog.policyDirectives.any { it.category == PolicyCategory.PROTOCOL })
++        assertTrue(PolicyCenterCatalog.policyDirectives.any { it.category == PolicyCategory.MERCHANT })
++        assertTrue(PolicyCenterCatalog.policyDirectives.any { it.category == PolicyCategory.FAQ })
++    }
++
++    @Test
++    fun `awareness quiz questions have valid bilingual options and answer indices`() {
++        assertTrue(PolicyCenterCatalog.quizQuestions.size >= 5)
++        PolicyCenterCatalog.quizQuestions.forEach { q ->
++            assertEquals(q.optionsEn.size, q.optionsAm.size)
++            assertTrue(q.correctIndex in q.optionsEn.indices)
++            assertTrue(q.explanationEn.isNotBlank() && q.explanationAm.isNotBlank())
++        }
++    }
++}

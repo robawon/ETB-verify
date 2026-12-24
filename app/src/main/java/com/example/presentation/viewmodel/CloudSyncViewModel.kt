@@ -40,12 +40,14 @@ sealed interface UiState<out T> {
 }
 
 class CloudSyncViewModel(
-    private val cloudRepo: CloudSyncRepository,
+    private val cloudRepo: CloudSyncRepository? = null,
     private val scanRepo: ScanRepository,
-    private val currentUserId: String,
-    private val displayName: String?,
+    private val currentUserId: String = "",
+    private val displayName: String? = null,
     private val appContext: Context? = null
 ) : ViewModel() {
+
+    val isCloudEnabled: Boolean = cloudRepo != null && currentUserId.isNotBlank()
 
     private val syncQueueMutex = Mutex()
     private var connectivityManager: ConnectivityManager? = null
@@ -60,38 +62,54 @@ class CloudSyncViewModel(
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
 
-    val pendingReportsCount: StateFlow<Int> = scanRepo.pendingIncidentsCount
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+    val pendingReportsCount: StateFlow<Int> = if (isCloudEnabled) {
+        scanRepo.pendingIncidentsCount
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+    } else {
+        MutableStateFlow(0).asStateFlow()
+    }
 
     val cloudScansState: StateFlow<UiState<List<CloudScanRecord>>> =
-        cloudRepo.observeUserScans(currentUserId)
-            .map<List<CloudScanRecord>, UiState<List<CloudScanRecord>>> { UiState.Success(it) }
-            .catch { emit(UiState.Error(it.message ?: "Unable to sync scans")) }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = UiState.Loading
-            )
+        if (isCloudEnabled) {
+            cloudRepo!!.observeUserScans(currentUserId)
+                .map<List<CloudScanRecord>, UiState<List<CloudScanRecord>>> { UiState.Success(it) }
+                .catch { emit(UiState.Error(it.message ?: "Unable to sync scans")) }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5000L),
+                    initialValue = UiState.Loading
+                )
+        } else {
+            MutableStateFlow<UiState<List<CloudScanRecord>>>(UiState.Success(emptyList())).asStateFlow()
+        }
 
     val communityAlertsState: StateFlow<UiState<List<SharedAlertRecord>>> =
-        cloudRepo.observeCommunityAlerts()
-            .map<List<SharedAlertRecord>, UiState<List<SharedAlertRecord>>> { UiState.Success(it) }
-            .catch { emit(UiState.Error(it.message ?: "Unable to load live alerts")) }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = UiState.Loading
-            )
+        if (isCloudEnabled) {
+            cloudRepo!!.observeCommunityAlerts()
+                .map<List<SharedAlertRecord>, UiState<List<SharedAlertRecord>>> { UiState.Success(it) }
+                .catch { emit(UiState.Error(it.message ?: "Unable to load live alerts")) }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5000L),
+                    initialValue = UiState.Loading
+                )
+        } else {
+            MutableStateFlow<UiState<List<SharedAlertRecord>>>(UiState.Success(emptyList())).asStateFlow()
+        }
 
     val incidentsState: StateFlow<UiState<List<CloudIncidentReport>>> =
-        cloudRepo.observeUserIncidents(currentUserId)
-            .map<List<CloudIncidentReport>, UiState<List<CloudIncidentReport>>> { UiState.Success(it) }
-            .catch { emit(UiState.Error(it.message ?: "Unable to load incident reports")) }
-            .stateIn(
-                scope = viewModelScope,
-                started = SharingStarted.WhileSubscribed(5000L),
-                initialValue = UiState.Loading
-            )
+        if (isCloudEnabled) {
+            cloudRepo!!.observeUserIncidents(currentUserId)
+                .map<List<CloudIncidentReport>, UiState<List<CloudIncidentReport>>> { UiState.Success(it) }
+                .catch { emit(UiState.Error(it.message ?: "Unable to load incident reports")) }
+                .stateIn(
+                    scope = viewModelScope,
+                    started = SharingStarted.WhileSubscribed(5000L),
+                    initialValue = UiState.Loading
+                )
+        } else {
+            MutableStateFlow<UiState<List<CloudIncidentReport>>>(UiState.Success(emptyList())).asStateFlow()
+        }
 
     val hotspots: StateFlow<List<HotspotZone>> = communityAlertsState
         .map { state ->
@@ -113,7 +131,7 @@ class CloudSyncViewModel(
 
     val isAlertsLoading: StateFlow<Boolean> = communityAlertsState
         .map { it is UiState.Loading }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), isCloudEnabled)
 
     val alertsError: StateFlow<String?> = communityAlertsState
         .map { (it as? UiState.Error)?.message }
@@ -123,13 +141,19 @@ class CloudSyncViewModel(
         .map { (it as? UiState.Success)?.data?.size ?: 0 }
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
 
-    val incidentsCount: StateFlow<Int> = incidentsState
-        .map { (it as? UiState.Success)?.data?.size ?: 0 }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+    val incidentsCount: StateFlow<Int> = if (isCloudEnabled) {
+        incidentsState
+            .map { (it as? UiState.Success)?.data?.size ?: 0 }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+    } else {
+        scanRepo.allIncidents
+            .map { it.size }
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), 0)
+    }
 
     val isCloudScansLoading: StateFlow<Boolean> = cloudScansState
         .map { it is UiState.Loading }
-        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), true)
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), isCloudEnabled)
 
     /**
      * Merges local Room scans (for instant offline availability & local photo paths)
@@ -189,13 +213,16 @@ class CloudSyncViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     init {
-        viewModelScope.launch {
-            cloudRepo.ensureUserProfile(currentUserId, displayName).onFailure { err ->
-                _errorMessage.value = err.message ?: "Could not initialize cloud profile"
+        if (isCloudEnabled) {
+            val repo = cloudRepo!!
+            viewModelScope.launch {
+                repo.ensureUserProfile(currentUserId, displayName).onFailure { err ->
+                    _errorMessage.value = err.message ?: "Could not initialize cloud profile"
+                }
+                syncPendingIncidents()
             }
-            syncPendingIncidents()
+            registerNetworkRetryCallback()
         }
-        registerNetworkRetryCallback()
     }
 
     private fun registerNetworkRetryCallback() {
@@ -237,26 +264,32 @@ class CloudSyncViewModel(
     fun saveScan(entity: ScanRecordEntity) {
         viewModelScope.launch {
             scanRepo.saveScan(entity)
-            val result = cloudRepo.saveScan(currentUserId, entity)
-            result.onFailure { err ->
-                _errorMessage.value = "Saved locally; cloud sync failed: ${err.message}"
+            val repo = cloudRepo
+            if (isCloudEnabled && repo != null) {
+                val result = repo.saveScan(currentUserId, entity)
+                result.onFailure { err ->
+                    _errorMessage.value = "Saved locally; cloud sync failed: ${err.message}"
+                }
             }
         }
     }
 
     fun deleteScan(id: Long) {
         viewModelScope.launch {
+            val repo = cloudRepo
             if (id > 0L) {
                 val localScan = scanRepo.getScanById(id)
                 scanRepo.deleteScan(id)
                 localScan?.let {
                     deleteScanPhoto(it.imageUri)
-                    val cloudId = buildCloudScanId(it.timestamp, it.denomination, it.isGenuine)
-                    cloudRepo.deleteScan(currentUserId, cloudId).onFailure { err ->
-                        _errorMessage.value = "Deleted locally; cloud delete failed: ${err.message}"
+                    if (isCloudEnabled && repo != null) {
+                        val cloudId = buildCloudScanId(it.timestamp, it.denomination, it.isGenuine)
+                        repo.deleteScan(currentUserId, cloudId).onFailure { err ->
+                            _errorMessage.value = "Deleted locally; cloud delete failed: ${err.message}"
+                        }
                     }
                 }
-            } else {
+            } else if (isCloudEnabled && repo != null) {
                 val cloudMatch = (cloudScansState.value as? UiState.Success)?.data?.firstOrNull { cloud ->
                     val ts = cloud.createdAt?.toDate()?.time ?: 0L
                     val key = cloud.id.ifBlank { buildCloudScanId(ts, cloud.denomination, cloud.genuine) }
@@ -264,7 +297,7 @@ class CloudSyncViewModel(
                     syntheticId == id
                 }
                 if (cloudMatch != null && cloudMatch.id.isNotBlank()) {
-                    cloudRepo.deleteScan(currentUserId, cloudMatch.id).onFailure { err ->
+                    repo.deleteScan(currentUserId, cloudMatch.id).onFailure { err ->
                         _errorMessage.value = "Cloud delete failed: ${err.message}"
                     }
                 }
@@ -279,7 +312,12 @@ class CloudSyncViewModel(
             lastSyncError = ""
         )
         val localId = scanRepo.reportIncident(queuedReport)
-        val result = cloudRepo.submitIncidentAndAlert(currentUserId, queuedReport)
+        val repo = cloudRepo
+        if (!isCloudEnabled || repo == null) {
+            _syncMessage.value = "Report saved on this device."
+            return Result.success(localId.toString())
+        }
+        val result = repo.submitIncidentAndAlert(currentUserId, queuedReport)
         result.onSuccess {
             scanRepo.markIncidentSynced(localId)
             _syncMessage.value = "Report synced and shared as an anonymous community alert."
@@ -291,6 +329,8 @@ class CloudSyncViewModel(
     }
 
     suspend fun syncPendingIncidents(notifyIfSynced: Boolean = true): Int {
+        val repo = cloudRepo
+        if (!isCloudEnabled || repo == null) return 0
         if (!syncQueueMutex.tryLock()) return 0
         var syncedCount = 0
         try {
@@ -298,7 +338,7 @@ class CloudSyncViewModel(
             if (pending.isEmpty()) return 0
             pending.forEach { report ->
                 try {
-                    val result = cloudRepo.submitIncidentAndAlert(currentUserId, report)
+                    val result = repo.submitIncidentAndAlert(currentUserId, report)
                     result.onSuccess {
                         scanRepo.markIncidentSynced(report.id)
                         syncedCount++
@@ -327,11 +367,16 @@ class CloudSyncViewModel(
 
     fun refreshCloudProfile() {
         if (_isBusy.value) return
+        val repo = cloudRepo
+        if (!isCloudEnabled || repo == null) {
+            _syncMessage.value = "Local mode — scans are saved on this device."
+            return
+        }
         viewModelScope.launch {
             _isBusy.value = true
             try {
                 val synced = syncPendingIncidents(notifyIfSynced = false)
-                cloudRepo.ensureUserProfile(currentUserId, displayName)
+                repo.ensureUserProfile(currentUserId, displayName)
                     .onSuccess {
                         _syncMessage.value = if (synced > 0) {
                             "Synced profile and uploaded $synced queued report(s)."
@@ -349,9 +394,12 @@ class CloudSyncViewModel(
     suspend fun deleteAccountCloudAndLocalData(): Result<Unit> {
         _isBusy.value = true
         return try {
-            val cloudResult = cloudRepo.deleteAllUserData(currentUserId)
-            if (cloudResult.isFailure) {
-                return cloudResult
+            val repo = cloudRepo
+            if (isCloudEnabled && repo != null) {
+                val cloudResult = repo.deleteAllUserData(currentUserId)
+                if (cloudResult.isFailure) {
+                    return cloudResult
+                }
             }
             scanRepo.clearAllLocalData()
             Result.success(Unit)
