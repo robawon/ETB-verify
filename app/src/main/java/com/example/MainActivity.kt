@@ -7,25 +7,27 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
-import androidx.lifecycle.lifecycleScope
+import androidx.compose.ui.platform.LocalView
+import androidx.core.view.WindowCompat
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.compose.rememberNavController
 import com.example.data.local.AppDatabase
-import com.example.data.repository.IntelligenceRepository
+import com.example.data.local.PolicyProgressStore
 import com.example.data.repository.ScanRepository
 import com.example.domain.classifier.BanknoteClassifier
 import com.example.domain.ocr.BanknoteSerialOcr
 import com.example.presentation.localization.LocalAppLanguage
 import com.example.presentation.localization.LocalizationManager
 import com.example.presentation.navigation.AppNavHost
+import com.example.presentation.viewmodel.CloudSyncViewModel
 import com.example.ui.theme.ETBVerifyTheme
-import com.tomtom.sdk.common.configuration.buildSdkConfiguration
-import com.tomtom.sdk.init.TomTomSdk
-import com.tomtom.sdk.telemetry.UserConsent
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import android.util.Log
+import com.example.ui.theme.LocalAppTheme
+import com.example.ui.theme.ThemeManager
 
 class MainActivity : ComponentActivity() {
 
@@ -34,53 +36,56 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
 
         val database = AppDatabase.getInstance(applicationContext)
         val scanRepository = ScanRepository(database.scanDao(), database.incidentDao())
-        val intelligenceRepository = IntelligenceRepository()
-        val policyProgressStore = com.example.data.local.PolicyProgressStore(applicationContext)
+        val policyProgressStore = PolicyProgressStore(applicationContext)
         classifier = BanknoteClassifier(applicationContext)
         serialOcr = BanknoteSerialOcr()
 
-        // Start the TomTom SDK once off the main thread when a real API key is configured
-        if (com.example.presentation.components.isTomTomApiKeyConfigured()) {
-            lifecycleScope.launch(Dispatchers.Default) {
-                try {
-                    if (!TomTomSdk.isInitialized) {
-                        val sdkConfiguration = buildSdkConfiguration(
-                            context = application,
-                            apiKey = BuildConfig.TOMTOM_API_KEY,
-                            telemetryUserConsent = { UserConsent.TelemetryOff },
-                        )
-                        TomTomSdk.initialize(
-                            context = application,
-                            sdkConfiguration = sdkConfiguration,
-                        )
-                    }
-                    com.example.presentation.components.TomTomInitStatus.lastError = null
-                    Log.d("TomTomCheck", "TomTom initialized = ${TomTomSdk.isInitialized}")
-                } catch (e: Exception) {
-                    com.example.presentation.components.TomTomInitStatus.lastError = e.message ?: e::class.java.simpleName
-                    Log.e("TomTomCheck", "TomTom init failed", e)
-                }
-            }
-        }
-
         setContent {
             val localizationManager = remember { LocalizationManager() }
-            val navController = rememberNavController()
+            val themeManager = remember { ThemeManager(applicationContext) }
+            val view = LocalView.current
 
-            CompositionLocalProvider(LocalAppLanguage provides localizationManager) {
-                ETBVerifyTheme {
+            LaunchedEffect(themeManager.isDark) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.isAppearanceLightStatusBars = !themeManager.isDark
+                controller.isAppearanceLightNavigationBars = !themeManager.isDark
+            }
+
+            CompositionLocalProvider(
+                LocalAppLanguage provides localizationManager,
+                LocalAppTheme provides themeManager
+            ) {
+                ETBVerifyTheme(darkTheme = themeManager.isDark) {
                     Surface(modifier = Modifier.fillMaxSize()) {
+                        val navController = rememberNavController()
+                        val cloudViewModel: CloudSyncViewModel = viewModel(
+                            factory = viewModelFactory {
+                                initializer {
+                                    CloudSyncViewModel(
+                                        cloudRepo = null,
+                                        scanRepo = scanRepository,
+                                        currentUserId = "",
+                                        displayName = null,
+                                        appContext = applicationContext
+                                    )
+                                }
+                            }
+                        )
+
                         AppNavHost(
                             navController = navController,
-                            scanRepo = scanRepository,
-                            intelRepo = intelligenceRepository,
+                            cloudViewModel = cloudViewModel,
                             policyProgressStore = policyProgressStore,
                             classifier = classifier,
-                            serialOcr = serialOcr
+                            serialOcr = serialOcr,
+                            onDeleteAccount = {
+                                cloudViewModel.deleteAccountCloudAndLocalData()
+                            }
                         )
                     }
                 }
@@ -91,5 +96,6 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         classifier.close()
+        serialOcr.close()
     }
 }

@@ -33,7 +33,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
+import com.example.data.local.CloudVisionPreferences
 import com.example.domain.classifier.CloudVisionScreener
+import com.example.domain.classifier.ImagePreprocessor
 import com.example.domain.model.ClassificationResult
 import com.example.domain.model.formatModelLabel
 import com.example.domain.report.ReportData
@@ -69,6 +71,7 @@ fun InspectionResultScreen(
     onReportThisNote: () -> Unit = onBroadcastHeatmap,
     onCheckSerial: (String) -> Unit = {},
     onOpenPolicyCenter: () -> Unit = {},
+    onResultUpdated: (ClassificationResult) -> Unit = {},
     onBackClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -81,7 +84,47 @@ fun InspectionResultScreen(
 
     var showDetailsSheet by remember { mutableStateOf(false) }
     var isBuildingPdf by remember { mutableStateOf(false) }
+    var isReverifyingCloud by remember { mutableStateOf(false) }
+    var showCloudConsentDialog by remember { mutableStateOf(false) }
+    val cloudPrefs = remember { CloudVisionPreferences(context) }
+    val cloudScreener = remember { CloudVisionScreener() }
     val coroutineScope = rememberCoroutineScope()
+
+    fun runCloudReverify() {
+        if (isReverifyingCloud || result.imagePath.isBlank()) return
+        isReverifyingCloud = true
+        coroutineScope.launch(Dispatchers.IO) {
+            val bitmap = ImagePreprocessor.decodeFileBitmap(result.imagePath)
+            if (bitmap == null) {
+                withContext(Dispatchers.Main) {
+                    isReverifyingCloud = false
+                    Toast.makeText(
+                        context,
+                        if (isAm) "የተቀመጠው ፎቶ ሊከፈት አልቻለም።" else "Could not open the captured note photo.",
+                        Toast.LENGTH_LONG
+                    ).show()
+                }
+                return@launch
+            }
+            val cloudResult = cloudScreener.screenBanknote(
+                bitmap = bitmap,
+                targetDenomination = result.denomination
+            )
+            if (!bitmap.isRecycled) {
+                bitmap.recycle()
+            }
+            val updated = cloudResult.copy(
+                serialNumber = result.serialNumber,
+                locationName = result.locationName,
+                imagePath = result.imagePath,
+                allProbabilities = result.allProbabilities
+            )
+            withContext(Dispatchers.Main) {
+                isReverifyingCloud = false
+                onResultUpdated(updated)
+            }
+        }
+    }
 
     val speaker = remember {
         VerdictSpeaker(context) {
@@ -134,8 +177,10 @@ fun InspectionResultScreen(
         if (isAm) "100 / 200 ብር" else "100 / 200 ETB"
     }
     val isCloudScreening = result.analysisSource == CloudVisionScreener.SOURCE_CLOUD_AI
+    val isSampleReference = result.analysisSource == "sample_reference"
     val plainReason = when {
         result.screeningSummary.isNotBlank() -> result.screeningSummary
+        isScanAgain && result.uncertainReason.isNotBlank() -> result.uncertainReason
         isScanAgain -> Loc.scanAgainReason(isAm)
         isGenuine -> Loc.genuineReason(isAm, if (result.denomination > 0) result.denomination else 200)
         else -> Loc.suspectReason(isAm, if (result.denomination > 0) result.denomination else 200)
@@ -230,13 +275,15 @@ fun InspectionResultScreen(
                             )
                         }
 
-                        if (isCloudScreening) {
+                        if (isCloudScreening || isSampleReference) {
                             Spacer(modifier = Modifier.height(10.dp))
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
                                 color = colors.card.copy(alpha = 0.85f),
                                 border = BorderStroke(1.dp, colors.border),
-                                modifier = Modifier.testTag("preliminary_cloud_screening_badge")
+                                modifier = Modifier.testTag(
+                                    if (isSampleReference) "sample_reference_badge" else "preliminary_cloud_screening_badge"
+                                )
                             ) {
                                 Row(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
@@ -244,16 +291,20 @@ fun InspectionResultScreen(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Outlined.CloudDone,
+                                        imageVector = if (isSampleReference) Icons.Outlined.Science else Icons.Outlined.CloudDone,
                                         contentDescription = null,
                                         tint = colors.textSecondary,
                                         modifier = Modifier.size(14.dp)
                                     )
                                     Text(
-                                        text = if (isAm) {
-                                            "የቅድመ AI እይታ • የመጨረሻ ማረጋገጫ አይደለም"
+                                        text = if (isSampleReference) {
+                                            if (isAm) "የናሙና ማመሳከሪያ • የሙከራ ብር" else "Sample Reference • Demo Note"
                                         } else {
-                                            "Preliminary AI Screening • Not Final Proof"
+                                            if (isAm) {
+                                                "የቅድመ AI እይታ • የመጨረሻ ማረጋገጫ አይደለም"
+                                            } else {
+                                                "Preliminary AI Screening • Not Final Proof"
+                                            }
                                         },
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = colors.textSecondary
@@ -352,6 +403,52 @@ fun InspectionResultScreen(
                     )
                 }
 
+                if (result.imagePath.isNotBlank() && !isCloudScreening) {
+                    OutlinedButton(
+                        onClick = {
+                            if (cloudPrefs.isCloudVisionEnabled()) {
+                                runCloudReverify()
+                            } else {
+                                showCloudConsentDialog = true
+                            }
+                        },
+                        enabled = !isReverifyingCloud,
+                        border = BorderStroke(1.5.dp, colors.border),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary),
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(54.dp)
+                            .testTag("reverify_cloud_ai_button")
+                    ) {
+                        if (isReverifyingCloud) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp,
+                                color = colors.textPrimary
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = if (isAm) "በደመና AI በመፈተሽ ላይ..." else "Checking with Cloud AI...",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp
+                                )
+                            )
+                        } else {
+                            Icon(Icons.Outlined.AutoAwesome, contentDescription = null, modifier = Modifier.size(20.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = if (isAm) "በደመና AI እንደገና ያረጋግጡ" else "Verify with Cloud AI",
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 15.sp
+                                )
+                            )
+                        }
+                    }
+                }
+
                 OutlinedButton(
                     onClick = onReportThisNote,
                     border = BorderStroke(1.5.dp, colors.border),
@@ -390,6 +487,46 @@ fun InspectionResultScreen(
             }
         }
     }
+    }
+
+    if (showCloudConsentDialog) {
+        AlertDialog(
+            onDismissRequest = { showCloudConsentDialog = false },
+            containerColor = colors.card,
+            title = {
+                Text(
+                    text = if (isAm) "የደመና AI ፍተሻ ይፈቀድ?" else "Enable Cloud AI Screening?",
+                    fontWeight = FontWeight.Bold
+                )
+            },
+            text = {
+                Text(
+                    text = if (isAm) {
+                        "ይህንን የተነሳ የብር ፎቶ በተመሰጠረ ግንኙነት ለሁለተኛ ቅድመ እይታ ፍተሻ ወደ Firebase AI መላክ ይፈልጋሉ? ይህ የመጨረሻ የባንክ ማረጋገጫ አይደለም።"
+                    } else {
+                        "Send this captured banknote photo over encrypted HTTPS for a second-opinion Cloud AI visual screening? This is a visual helper only — never official bank proof."
+                    }
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        cloudPrefs.setCloudVisionEnabled(true)
+                        showCloudConsentDialog = false
+                        runCloudReverify()
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = BrandLime, contentColor = BrandInk),
+                    modifier = Modifier.testTag("result_confirm_cloud_ai_button")
+                ) {
+                    Text(if (isAm) "ፍቀድ እና ፈትሽ" else "Allow & Screen", fontWeight = FontWeight.Bold)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCloudConsentDialog = false }) {
+                    Text(if (isAm) "ይቅር" else "Cancel")
+                }
+            }
+        )
     }
 
     if (showDetailsSheet) {
@@ -474,6 +611,7 @@ fun InspectionResultScreen(
                     label = if (isAm) "የፍተሻ ምንጭ" else "Source",
                     value = when (result.analysisSource) {
                         CloudVisionScreener.SOURCE_CLOUD_AI -> if (isAm) "የደመና AI ቅድመ እይታ" else "Cloud AI Screening"
+                        "sample_reference" -> if (isAm) "የናሙና ማመሳከሪያ ብር" else "Sample Reference Note"
                         "unavailable" -> if (isAm) "AI አልተገኘም" else "Unavailable"
                         else -> if (isAm) "የመሳሪያ AI ሞዴል" else "On-device Model"
                     }

@@ -53,6 +53,7 @@ fun SettingsScreen(
     syncedScansCount: Int,
     incidentsCount: Int,
     pendingReportsCount: Int = 0,
+    isCloudEnabled: Boolean = false,
     isSyncLoading: Boolean,
     syncErrorMessage: String?,
     isBusy: Boolean,
@@ -83,14 +84,26 @@ fun SettingsScreen(
         photoStats = withContext(Dispatchers.IO) { getScanPhotosStats(context) }
     }
 
-    val safeName = displayName?.takeIf { it.isNotBlank() } ?: if (isAm) "የETB Verify ተጠቃሚ" else "ETB Verify User"
-    val safeEmail = email?.takeIf { it.isNotBlank() } ?: if (isAm) "በGoogle ተገናኝቷል" else "Connected with Google"
-    val initials = remember(safeName) {
-        safeName.split(" ")
-            .filter { it.isNotBlank() }
-            .take(2)
-            .joinToString("") { it.first().uppercase() }
-            .ifEmpty { "EV" }
+    val safeName = if (isCloudEnabled) {
+        displayName?.takeIf { it.isNotBlank() } ?: if (isAm) "የETB Verify ተጠቃሚ" else "ETB Verify User"
+    } else {
+        if (isAm) "የስልክ ሁነታ" else "Local Mode"
+    }
+    val safeEmail = if (isCloudEnabled) {
+        email?.takeIf { it.isNotBlank() } ?: if (isAm) "በGoogle ተገናኝቷል" else "Connected with Google"
+    } else {
+        if (isAm) "በስልክ ላይ ይቀመጣል — መግባት አያስፈልግም" else "Saved on this device — no sign-in required"
+    }
+    val initials = remember(safeName, isCloudEnabled) {
+        if (!isCloudEnabled) {
+            "EV"
+        } else {
+            safeName.split(" ")
+                .filter { it.isNotBlank() }
+                .take(2)
+                .joinToString("") { it.first().uppercase() }
+                .ifEmpty { "EV" }
+        }
     }
 
     val formattedSize = remember(photoStats.totalBytes, context) {
@@ -102,8 +115,16 @@ fun SettingsScreen(
             topBar = {
                 TopShieldBar(
                     // [AM-REVIEW]
-                    title = if (isAm) "መለያና ቅንብሮች" else "Account & Settings",
-                    subtitle = if (isAm) "ማመሳሰል፣ ገጽታ እና ግላዊነት" else "Sync, preferences & privacy",
+                    title = if (isCloudEnabled) {
+                        if (isAm) "መለያና ቅንብሮች" else "Account & Settings"
+                    } else {
+                        if (isAm) "ቅንብሮች" else "Settings"
+                    },
+                    subtitle = if (isCloudEnabled) {
+                        if (isAm) "ማመሳሰል፣ ገጽታ እና ግላዊነት" else "Sync, preferences & privacy"
+                    } else {
+                        if (isAm) "ማከማቻ፣ ገጽታ እና ግላዊነት" else "Storage, preferences & privacy"
+                    },
                     onBackClick = onBackClick
                 )
             },
@@ -196,19 +217,24 @@ fun SettingsScreen(
                                             horizontalArrangement = Arrangement.spacedBy(4.dp)
                                         ) {
                                             Icon(
-                                                imageVector = if (syncErrorMessage != null) Icons.Outlined.CloudOff else Icons.Outlined.CloudDone,
+                                                imageVector = when {
+                                                    !isCloudEnabled -> Icons.Outlined.PhoneAndroid
+                                                    syncErrorMessage != null -> Icons.Outlined.CloudOff
+                                                    else -> Icons.Outlined.CloudDone
+                                                },
                                                 contentDescription = null,
-                                                tint = if (syncErrorMessage != null) colors.suspectFg else colors.genuineFg,
+                                                tint = if (isCloudEnabled && syncErrorMessage != null) colors.suspectFg else colors.genuineFg,
                                                 modifier = Modifier.size(13.dp)
                                             )
                                             Text(
                                                 text = when {
+                                                    !isCloudEnabled -> if (isAm) "በስልክ ላይ ማከማቻ" else "On-device storage"
                                                     syncErrorMessage != null -> if (isAm) "የማመሳሰል ስህተት" else "Sync issue"
                                                     isSyncLoading -> if (isAm) "በማመሳሰል ላይ…" else "Syncing…"
                                                     else -> if (isAm) "Google • ቀጥታ ማመሳሰል" else "Google • Live Sync"
                                                 },
                                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                                color = if (syncErrorMessage != null) colors.suspectFg else colors.genuineFg
+                                                color = if (isCloudEnabled && syncErrorMessage != null) colors.suspectFg else colors.genuineFg
                                             )
                                         }
                                     }
@@ -240,7 +266,13 @@ fun SettingsScreen(
 
                 // 2) Cloud Sync & Local Storage
                 item {
-                    SectionLabel(if (isAm) "ማመሳሰል እና ማከማቻ" else "Cloud Sync & Storage")
+                    SectionLabel(
+                        if (isCloudEnabled) {
+                            if (isAm) "ማመሳሰል እና ማከማቻ" else "Cloud Sync & Storage"
+                        } else {
+                            if (isAm) "ማከማቻ" else "Storage"
+                        }
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
                     Surface(
                         shape = RoundedCornerShape(20.dp),
@@ -254,7 +286,11 @@ fun SettingsScreen(
                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 StatMiniTile(
-                                    label = if (isAm) "ፍተሻዎች" else "Cloud Scans",
+                                    label = if (isCloudEnabled) {
+                                        if (isAm) "ፍተሻዎች" else "Cloud Scans"
+                                    } else {
+                                        if (isAm) "ፍተሻዎች" else "Saved Scans"
+                                    },
                                     value = "$syncedScansCount",
                                     modifier = Modifier.weight(1f)
                                 )
@@ -308,38 +344,40 @@ fun SettingsScreen(
                             HorizontalDivider(color = colors.border, thickness = 1.dp)
                             Spacer(modifier = Modifier.height(8.dp))
 
-                            SettingsActionRow(
-                                icon = Icons.Outlined.Sync,
-                                title = if (isAm) "አሁን አመሳስል" else "Sync account now",
-                                subtitle = if (pendingReportsCount > 0) {
-                                    if (isAm) {
-                                        "የመለያ መረጃዎን ያድሱ እና $pendingReportsCount ሪፖርት(ዎች)ን አሁን ይላኩ"
+                            if (isCloudEnabled) {
+                                SettingsActionRow(
+                                    icon = Icons.Outlined.Sync,
+                                    title = if (isAm) "አሁን አመሳስል" else "Sync account now",
+                                    subtitle = if (pendingReportsCount > 0) {
+                                        if (isAm) {
+                                            "የመለያ መረጃዎን ያድሱ እና $pendingReportsCount ሪፖርት(ዎች)ን አሁን ይላኩ"
+                                        } else {
+                                            "Refresh profile and retry $pendingReportsCount queued report(s) now"
+                                        }
                                     } else {
-                                        "Refresh profile and retry $pendingReportsCount queued report(s) now"
-                                    }
-                                } else {
-                                    if (isAm) "የመለያ መረጃዎን ከFirestore ጋር ያድሱ" else "Refresh your profile and cloud connection"
-                                },
-                                trailing = {
-                                    if (isBusy) {
-                                        CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = BrandLime)
-                                    } else {
-                                        Icon(
-                                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                            contentDescription = null,
-                                            tint = colors.textSecondary
-                                        )
-                                    }
-                                },
-                                onClick = {
-                                    inlineError = null
-                                    inlineMessage = null
-                                    onRefreshSync()
-                                },
-                                testTag = "settings_sync_now_row"
-                            )
+                                        if (isAm) "የመለያ መረጃዎን ከFirestore ጋር ያድሱ" else "Refresh your profile and cloud connection"
+                                    },
+                                    trailing = {
+                                        if (isBusy) {
+                                            CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp, color = BrandLime)
+                                        } else {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                                contentDescription = null,
+                                                tint = colors.textSecondary
+                                            )
+                                        }
+                                    },
+                                    onClick = {
+                                        inlineError = null
+                                        inlineMessage = null
+                                        onRefreshSync()
+                                    },
+                                    testTag = "settings_sync_now_row"
+                                )
 
-                            HorizontalDivider(color = colors.border, thickness = 1.dp)
+                                HorizontalDivider(color = colors.border, thickness = 1.dp)
+                            }
 
                             SettingsActionRow(
                                 icon = Icons.Outlined.PhotoLibrary,
@@ -435,9 +473,9 @@ fun SettingsScreen(
                                 icon = Icons.Outlined.AutoAwesome,
                                 title = if (isAm) "የደመና AI ቅድመ ፍተሻ" else "Cloud AI screening",
                                 subtitle = if (isAm) {
-                                    "የመሳሪያ ሞዴል በማይኖርበት ጊዜ የታመቀ ፎቶ ለቅድመ እይታ ይላካል (የመጨረሻ ማረጋገጫ አይደለም)"
+                                    "ያልተረጋገጡ ወይም የተጠረጠሩ ብሮችን በደመና AI ለቅድመ እይታ ያረጋግጣል (የመጨረሻ ማረጋገጫ አይደለም)"
                                 } else {
-                                    "Fallback screening when offline model is missing. Sends a compressed photo over HTTPS; never final bank proof."
+                                    "Cross-checks uncertain, mismatched, or suspect notes using Cloud AI over HTTPS. Preliminary visual aid — never final bank proof."
                                 },
                                 trailing = {
                                     Switch(
@@ -481,9 +519,15 @@ fun SettingsScreen(
                     }
                 }
 
-                // 4) Account Actions
+                // 4) Account / Data Actions
                 item {
-                    SectionLabel(if (isAm) "መለያ" else "Account")
+                    SectionLabel(
+                        if (isCloudEnabled) {
+                            if (isAm) "መለያ" else "Account"
+                        } else {
+                            if (isAm) "ውሂብ" else "Data"
+                        }
+                    )
                     Spacer(modifier = Modifier.height(8.dp))
                     Surface(
                         shape = RoundedCornerShape(20.dp),
@@ -492,30 +536,44 @@ fun SettingsScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                            SettingsActionRow(
-                                icon = Icons.AutoMirrored.Outlined.Logout,
-                                title = if (isAm) "ከመለያ ውጣ" else "Sign out",
-                                subtitle = if (isAm) "የተመሳሰለ መረጃዎ በደመና ይቀመጣል" else "Your synced data stays safely in the cloud",
-                                trailing = {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                        contentDescription = null,
-                                        tint = colors.textSecondary
-                                    )
-                                },
-                                onClick = { showSignOutDialog = true },
-                                testTag = "settings_sign_out_row"
-                            )
+                            if (isCloudEnabled) {
+                                SettingsActionRow(
+                                    icon = Icons.AutoMirrored.Outlined.Logout,
+                                    title = if (isAm) "ከመለያ ውጣ" else "Sign out",
+                                    subtitle = if (isAm) "የተመሳሰለ መረጃዎ በደመና ይቀመጣል" else "Your synced data stays safely in the cloud",
+                                    trailing = {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = colors.textSecondary
+                                        )
+                                    },
+                                    onClick = { showSignOutDialog = true },
+                                    testTag = "settings_sign_out_row"
+                                )
 
-                            HorizontalDivider(color = colors.border, thickness = 1.dp)
+                                HorizontalDivider(color = colors.border, thickness = 1.dp)
+                            }
 
                             SettingsActionRow(
                                 icon = Icons.Outlined.DeleteForever,
-                                title = if (isAm) "መለያ እና ውሂብ ሰርዝ" else "Delete account & data",
-                                subtitle = if (isAm) {
-                                    "ሁሉንም የደመና ፍተሻዎች፣ ሪፖርቶች እና መለያዎን እስከመጨረሻው ያጠፋል"
+                                title = if (isCloudEnabled) {
+                                    if (isAm) "መለያ እና ውሂብ ሰርዝ" else "Delete account & data"
                                 } else {
-                                    "Permanently removes cloud scans, reports, alerts & account"
+                                    if (isAm) "ሁሉንም ውሂብ አጽዳ" else "Clear all saved data"
+                                },
+                                subtitle = if (isCloudEnabled) {
+                                    if (isAm) {
+                                        "ሁሉንም የደመና ፍተሻዎች፣ ሪፖርቶች እና መለያዎን እስከመጨረሻው ያጠፋል"
+                                    } else {
+                                        "Permanently removes cloud scans, reports, alerts & account"
+                                    }
+                                } else {
+                                    if (isAm) {
+                                        "ሁሉንም በስልክ ላይ የተቀመጡ ፍተሻዎች፣ ሪፖርቶች እና ፎቶዎች ያጠፋል"
+                                    } else {
+                                        "Permanently removes saved scans, reports, and local photos"
+                                    }
                                 },
                                 iconTint = colors.suspectFg,
                                 titleColor = colors.suspectFg,
@@ -567,10 +625,18 @@ fun SettingsScreen(
             title = { Text(if (isAm) "የስልክ ፎቶዎችን አጽዳ?" else "Clear local scan photos?", fontWeight = FontWeight.Bold) },
             text = {
                 Text(
-                    if (isAm) {
-                        "${photoStats.fileCount} የስልክ ፎቶዎች ($formattedSize) ይሰረዛሉ። የደመና ፍተሻ መረጃዎ አይነካም።"
+                    if (isCloudEnabled) {
+                        if (isAm) {
+                            "${photoStats.fileCount} የስልክ ፎቶዎች ($formattedSize) ይሰረዛሉ። የደመና ፍተሻ መረጃዎ አይነካም።"
+                        } else {
+                            "This removes ${photoStats.fileCount} saved scan photo(s) ($formattedSize) from this device. Your cloud scan history stays intact."
+                        }
                     } else {
-                        "This removes ${photoStats.fileCount} saved scan photo(s) ($formattedSize) from this device. Your cloud scan history stays intact."
+                        if (isAm) {
+                            "${photoStats.fileCount} የስልክ ፎቶዎች ($formattedSize) ይሰረዛሉ። የፍተሻ ታሪክዎ አይነካም።"
+                        } else {
+                            "This removes ${photoStats.fileCount} saved scan photo(s) ($formattedSize) from this device. Your saved scan history stays intact."
+                        }
                     }
                 )
             },
@@ -599,7 +665,7 @@ fun SettingsScreen(
         )
     }
 
-    if (showSignOutDialog) {
+    if (showSignOutDialog && isCloudEnabled) {
         AlertDialog(
             onDismissRequest = { showSignOutDialog = false },
             containerColor = colors.card,
@@ -643,17 +709,29 @@ fun SettingsScreen(
             textContentColor = colors.textSecondary,
             title = {
                 Text(
-                    text = if (isAm) "መለያዎን እስከመጨረሻው ይሰርዙ?" else "Delete account permanently?",
+                    text = if (isCloudEnabled) {
+                        if (isAm) "መለያዎን እስከመጨረሻው ይሰርዙ?" else "Delete account permanently?"
+                    } else {
+                        if (isAm) "ሁሉንም ውሂብ ያጽዱ?" else "Clear all saved data?"
+                    },
                     color = colors.suspectFg,
                     fontWeight = FontWeight.Bold
                 )
             },
             text = {
                 Text(
-                    if (isAm) {
-                        "ይህ እርምጃ ሊመለስ አይችልም። ሁሉም የደመና ፍተሻዎችዎ፣ የላኳቸው ሪፖርቶች፣ የአካባቢ ፎቶዎች እና የGoogle መለያ ግንኙነትዎ ይሰረዛሉ።"
+                    if (isCloudEnabled) {
+                        if (isAm) {
+                            "ይህ እርምጃ ሊመለስ አይችልም። ሁሉም የደመና ፍተሻዎችዎ፣ የላኳቸው ሪፖርቶች፣ የአካባቢ ፎቶዎች እና የGoogle መለያ ግንኙነትዎ ይሰረዛሉ።"
+                        } else {
+                            "This action cannot be undone. All of your cloud scans, incident reports, community alerts, local scan photos, and account profile will be permanently deleted."
+                        }
                     } else {
-                        "This action cannot be undone. All of your cloud scans, incident reports, community alerts, local scan photos, and account profile will be permanently deleted."
+                        if (isAm) {
+                            "ይህ እርምጃ ሊመለስ አይችልም። ሁሉም በስልክ ላይ የተቀመጡ ፍተሻዎች፣ ሪፖርቶች እና ፎቶዎች ይሰረዛሉ።"
+                        } else {
+                            "This action cannot be undone. All saved scans, incident reports, and local scan photos on this device will be permanently deleted."
+                        }
                     }
                 )
             },
@@ -669,8 +747,15 @@ fun SettingsScreen(
                                 val result = onDeleteAccount()
                                 result.onSuccess {
                                     withContext(Dispatchers.IO) { clearAllScanPhotos(context) }
+                                    if (!isCloudEnabled) {
+                                        inlineMessage = if (isAm) "ሁሉም ውሂብ ተሰርዟል።" else "All saved data cleared."
+                                    }
                                 }.onFailure { err ->
-                                    inlineError = err.message ?: "Could not delete account. Please sign out, sign back in, and try again."
+                                    inlineError = err.message ?: if (isCloudEnabled) {
+                                        "Could not delete account. Please sign out, sign back in, and try again."
+                                    } else {
+                                        "Could not clear saved data."
+                                    }
                                 }
                             } finally {
                                 photoStats = withContext(Dispatchers.IO) { getScanPhotosStats(context) }
@@ -681,7 +766,14 @@ fun SettingsScreen(
                     colors = ButtonDefaults.buttonColors(containerColor = colors.suspectFg, contentColor = BrandWhite),
                     modifier = Modifier.testTag("confirm_delete_account_button")
                 ) {
-                    Text(if (isAm) "ሰርዝ" else "Delete permanently", fontWeight = FontWeight.SemiBold)
+                    Text(
+                        if (isCloudEnabled) {
+                            if (isAm) "ሰርዝ" else "Delete permanently"
+                        } else {
+                            if (isAm) "ሁሉንም አጽዳ" else "Clear all"
+                        },
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             },
             dismissButton = {
