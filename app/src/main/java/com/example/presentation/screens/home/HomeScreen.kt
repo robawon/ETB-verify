@@ -97,6 +97,7 @@ fun HomeScreen(
     onNavigateToIntel: () -> Unit,
     onNavigateToHistory: () -> Unit,
     onNavigateToSerialLookup: () -> Unit = {},
+    onNavigateToPaymentCheck: () -> Unit = {},
     onNavigateToPolicyCenter: (PolicyCenterTab) -> Unit,
     onScanDetailClick: (ScanRecordEntity) -> Unit
 ) {
@@ -465,6 +466,39 @@ fun HomeScreen(
                                                 text = if (isAm) "ተከታታይ ቁጥር በእጅ አረጋግጥ" else "Check Serial Number Manually",
                                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                                 color = BrandInk
+                                            )
+                                        }
+                                    }
+
+                                    Spacer(modifier = Modifier.height(10.dp))
+
+                                    Surface(
+                                        onClick = onNavigateToPaymentCheck,
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = BrandInk,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .testTag("home_payment_check_button")
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 14.dp, vertical = 12.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.ReceiptLong,
+                                                contentDescription = null,
+                                                tint = BrandLime,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = if (isAm) "የክፍያ ደረሰኝ አረጋግጥ" else "Check payment receipt",
+                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = BrandLime
                                             )
                                         }
                                     }
