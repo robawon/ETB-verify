@@ -1,0 +1,16 @@
+{
+  "inputSize": 224,
+  "channels": 3,
+  "normalization": "float32_div_255",
+  "classes": [
+    "genuine_200_etb",
+    "counterfeit_200_etb",
+    "genuine_100_etb",
+    "counterfeit_100_etb"
+  ],
+  "models": {
+    "mixedWorn": "Dense121_best_weights_mixed-III.tflite",
+    "newBanknotes": "dense121.tflite"
+  },
+  "note": "From yaredcomp/Ethiopian-Genuine-and-Counterfeit-Banknotes-Classification. Experimental research models — pair with manual/security-feature checks."
+}
