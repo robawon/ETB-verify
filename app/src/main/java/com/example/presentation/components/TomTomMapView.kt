@@ -62,24 +62,9 @@ import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.ui.theme.EthioGreen
 import com.example.ui.theme.EthioRed
-import com.tomtom.sdk.init.TomTomSdk
-import com.tomtom.sdk.location.GeoPoint
-import com.tomtom.sdk.map.display.MapLocationInfrastructure
-import com.tomtom.sdk.map.display.camera.InitialCameraOptions
-import com.tomtom.sdk.map.display.compose.TomTomMap
-import com.tomtom.sdk.map.display.compose.model.MapDisplayInfrastructure
-import com.tomtom.sdk.map.display.compose.model.MarkerData
-import com.tomtom.sdk.map.display.compose.nodes.CurrentLocationMarker
-import com.tomtom.sdk.map.display.compose.nodes.Marker
-import com.tomtom.sdk.map.display.compose.properties.MarkerProperties
-import com.tomtom.sdk.map.display.compose.state.rememberMapViewState
-import com.tomtom.sdk.map.display.image.ImageFactory
-import com.tomtom.sdk.map.display.style.StandardStyles
-import com.tomtom.sdk.map.display.style.StyleMode
 import kotlinx.coroutines.delay
 import kotlin.math.cos
 import kotlin.math.roundToInt
-import kotlin.time.Duration.Companion.milliseconds
 
 enum class MapPinSeverity {
     HIGH,
@@ -143,241 +128,21 @@ fun TomTomMapView(
     modifier: Modifier = Modifier
 ) {
     val keyConfigured = remember { isTomTomApiKeyConfigured() }
-    var sdkReady by remember { mutableStateOf(TomTomSdk.isInitialized) }
-    var sdkTimedOut by remember { mutableStateOf(false) }
-
-    LaunchedEffect(keyConfigured) {
-        if (!keyConfigured) return@LaunchedEffect
-        if (TomTomSdk.isInitialized) {
-            sdkReady = true
-            return@LaunchedEffect
-        }
-        var elapsed = 0L
-        while (!TomTomSdk.isInitialized && TomTomInitStatus.lastError == null && elapsed < 8_000L) {
-            delay(200)
-            elapsed += 200
-        }
-        sdkReady = TomTomSdk.isInitialized
-        if (!sdkReady) {
-            sdkTimedOut = true
-            Log.w("TomTomMapView", "TomTom SDK not ready (error=${TomTomInitStatus.lastError})")
-        }
-    }
-
-    if (keyConfigured && sdkReady) {
-        TomTomMapContent(
-            centerLat = centerLat,
-            centerLng = centerLng,
-            pins = pins,
-            selectedPinId = selectedPinId,
-            userLocation = userLocation,
-            layerStyle = layerStyle,
-            cameraRequestId = cameraRequestId,
-            zoomRequestId = zoomRequestId,
-            zoomDelta = zoomDelta,
-            onPinClick = onPinClick,
-            modifier = modifier
-        )
-    } else if (keyConfigured && !sdkTimedOut) {
-        Box(
-            modifier = modifier.background(Color(0xFFE8EEF5)),
-            contentAlignment = Alignment.Center
-        ) {
-            CircularProgressIndicator(color = EthioGreen)
-        }
-    } else {
-        InteractiveCoordinateMapFallback(
-            centerLat = centerLat,
-            centerLng = centerLng,
-            pins = pins,
-            selectedPinId = selectedPinId,
-            userLocation = userLocation,
-            layerStyle = layerStyle,
-            cameraRequestId = cameraRequestId,
-            zoomRequestId = zoomRequestId,
-            zoomDelta = zoomDelta,
-            isAmharic = isAmharic,
-            keyMissing = !keyConfigured,
-            onPinClick = onPinClick,
-            modifier = modifier
-        )
-    }
-}
-
-@Composable
-private fun TomTomMapContent(
-    centerLat: Double,
-    centerLng: Double,
-    pins: List<MapPinData>,
-    selectedPinId: String?,
-    userLocation: Pair<Double, Double>?,
-    layerStyle: MapLayerStyle,
-    cameraRequestId: Int,
-    zoomRequestId: Int,
-    zoomDelta: Double,
-    onPinClick: (String) -> Unit,
-    modifier: Modifier
-) {
-    val context = LocalContext.current
-    val hasLocPermission = remember(context, userLocation) { hasLocationPermission(context) }
-
-    val initialCameraOptions = remember {
-        InitialCameraOptions.LocationBased(
-            position = GeoPoint(latitude = centerLat, longitude = centerLng),
-            zoom = 12.2
-        )
-    }
-    val mapDisplayInfrastructure = remember {
-        MapDisplayInfrastructure(
-            sdkContext = TomTomSdk.sdkContext
-        ) {
-            locationInfrastructure = MapLocationInfrastructure {
-                locationProvider = TomTomSdk.locationProvider
-            }
-        }
-    }
-    // renderToTextureView = true avoids SurfaceView blank/clipping glitches in Compose & emulators
-    val mapViewState = rememberMapViewState(
-        initialCameraOptions = initialCameraOptions,
-        renderToTextureView = true
+    InteractiveCoordinateMapFallback(
+        centerLat = centerLat,
+        centerLng = centerLng,
+        pins = pins,
+        selectedPinId = selectedPinId,
+        userLocation = userLocation,
+        layerStyle = layerStyle,
+        cameraRequestId = cameraRequestId,
+        zoomRequestId = zoomRequestId,
+        zoomDelta = zoomDelta,
+        isAmharic = isAmharic,
+        keyMissing = !keyConfigured,
+        onPinClick = onPinClick,
+        modifier = modifier
     )
-    var isMapReady by remember { mutableStateOf(false) }
-    var appliedLayerStyle by remember { mutableStateOf(MapLayerStyle.STANDARD) }
-    var isSatelliteLoaded by remember { mutableStateOf(false) }
-
-    LaunchedEffect(isMapReady, cameraRequestId, centerLat, centerLng) {
-        if (!isMapReady || cameraRequestId == 0) return@LaunchedEffect
-        val targetZoom = if (selectedPinId != null) 14.0 else 13.5
-        runCatching {
-            mapViewState.cameraState.animateCamera(
-                factory = { lookAt(GeoPoint(centerLat, centerLng), targetZoom) },
-                animationDuration = 550.milliseconds
-            )
-        }.onFailure { err ->
-            Log.w("TomTomMapView", "Camera animation failed", err)
-        }
-    }
-
-    LaunchedEffect(isMapReady, zoomRequestId) {
-        if (!isMapReady || zoomRequestId == 0 || zoomDelta == 0.0) return@LaunchedEffect
-        runCatching {
-            mapViewState.cameraState.animateCamera(
-                factory = { if (zoomDelta > 0) zoomIn() else zoomOut() },
-                animationDuration = 280.milliseconds
-            )
-        }.onFailure { err ->
-            Log.w("TomTomMapView", "Zoom animation failed", err)
-        }
-    }
-
-    // Only touch styleState when the user actually changes layers to avoid racing initial tile load.
-    LaunchedEffect(isMapReady, layerStyle) {
-        if (!isMapReady || layerStyle == appliedLayerStyle) return@LaunchedEffect
-        runCatching {
-            when (layerStyle) {
-                MapLayerStyle.STANDARD -> {
-                    if (isSatelliteLoaded) {
-                        @Suppress("DEPRECATION")
-                        mapViewState.styleState.loadStyle(StandardStyles.BROWSING)
-                        isSatelliteLoaded = false
-                    }
-                    mapViewState.styleState.styleMode = StyleMode.MAIN
-                }
-                MapLayerStyle.DARK -> {
-                    if (isSatelliteLoaded) {
-                        @Suppress("DEPRECATION")
-                        mapViewState.styleState.loadStyle(StandardStyles.BROWSING)
-                        isSatelliteLoaded = false
-                    }
-                    mapViewState.styleState.styleMode = StyleMode.DARK
-                }
-                MapLayerStyle.SATELLITE -> {
-                    @Suppress("DEPRECATION")
-                    mapViewState.styleState.loadStyle(StandardStyles.SATELLITE)
-                    mapViewState.styleState.styleMode = StyleMode.MAIN
-                    isSatelliteLoaded = true
-                }
-            }
-            appliedLayerStyle = layerStyle
-        }.onFailure { err ->
-            Log.w("TomTomMapView", "Style switch failed for $layerStyle", err)
-        }
-    }
-
-    val userDotBitmap = remember { createUserLocationDotBitmap() }
-    val userDotImage = remember(userDotBitmap) { ImageFactory.fromBitmap(userDotBitmap) }
-
-    TomTomMap(
-        state = mapViewState,
-        infrastructure = mapDisplayInfrastructure,
-        onMapReady = {
-            isMapReady = true
-            Log.d("TomTomMapView", "TomTomMap ready; plotting ${pins.size} pins")
-        },
-        modifier = modifier.testTag("tomtom_live_map")
-    ) {
-        if (hasLocPermission) {
-            CurrentLocationMarker()
-        }
-
-        // Stable Marker-based risk halos (avoids restricted experimental Circle API)
-        pins.forEach { pin ->
-            key("halo_${pin.id}") {
-                val isSelected = pin.id == selectedPinId
-                val haloBitmap = remember(pin.id, pin.severity, isSelected) {
-                    createHaloBitmap(pin.severity, isSelected)
-                }
-                val haloImage = remember(haloBitmap) { ImageFactory.fromBitmap(haloBitmap) }
-                Marker(
-                    data = MarkerData(geoPoint = GeoPoint(pin.lat, pin.lng)) {
-                        tag = "halo_${pin.id}"
-                    },
-                    properties = MarkerProperties(pinImage = haloImage) {
-                        placementAnchor = Offset(0.5f, 0.5f)
-                    },
-                    onClick = { onPinClick(pin.id) }
-                )
-            }
-        }
-
-        // Color-coded alert & hotspot pin markers keyed strictly by pin.id
-        pins.forEach { pin ->
-            key("pin_${pin.id}") {
-                val isSelected = pin.id == selectedPinId
-                val pinBitmap = remember(pin.id, pin.shortBadge, pin.severity, isSelected) {
-                    createPinMarkerBitmap(
-                        badgeText = pin.shortBadge,
-                        severity = pin.severity,
-                        isSelected = isSelected
-                    )
-                }
-                val pinImage = remember(pinBitmap) { ImageFactory.fromBitmap(pinBitmap) }
-                Marker(
-                    data = MarkerData(geoPoint = GeoPoint(pin.lat, pin.lng)) {
-                        tag = pin.id
-                    },
-                    properties = MarkerProperties(pinImage = pinImage) {
-                        placementAnchor = Offset(0.5f, 1.0f)
-                    },
-                    onClick = { onPinClick(pin.id) }
-                )
-            }
-        }
-
-        // Explicit GPS blue-dot marker from FusedLocationProvider
-        userLocation?.let { (lat, lng) ->
-            key("user_gps_pin") {
-                Marker(
-                    data = MarkerData(geoPoint = GeoPoint(lat, lng)) {
-                        tag = "user_gps_pin"
-                    },
-                    properties = MarkerProperties(pinImage = userDotImage) {
-                        placementAnchor = Offset(0.5f, 0.5f)
-                    }
-                )
-            }
-        }
-    }
 }
 
 @Composable

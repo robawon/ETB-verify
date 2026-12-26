@@ -15,15 +15,32 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.channels.FileChannel
 
+/**
+ * On-device Ethiopian Birr classifier backed by the DenseNet121 TFLite models from
+ * yaredcomp/Ethiopian-Genuine-and-Counterfeit-Banknotes-Classification:
+ * - Primary: Dense121_best_weights_mixed-III.tflite (worn & mixed banknotes)
+ * - Companion: dense121.tflite (new & crisp banknotes)
+ */
 class BanknoteClassifier(private val context: Context) {
 
     private val interpreterLock = Any()
     private val initScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     @Volatile
-    private var interpreter: Interpreter? = null
+    private var mixedInterpreter: Interpreter? = null
+
+    @Volatile
+    private var newNoteInterpreter: Interpreter? = null
+
+    @Volatile
+    private var classLabels: List<String> = DEFAULT_CLASSES
+
     @Volatile
     private var isClosed = false
-    private val modelFileName = "Dense121_best_weights_mixed-III.tflite"
+
+    private val mixedModelFileName = "Dense121_best_weights_mixed-III.tflite"
+    private val newNoteModelFileName = "dense121.tflite"
+    private val labelsFileName = "labels.txt"
 
     companion object {
         private const val TAG = "BanknoteClassifier"
@@ -31,68 +48,90 @@ class BanknoteClassifier(private val context: Context) {
         const val MIN_CONFIDENCE_GENUINE = 0.78f
         const val MIN_CONFIDENCE_COUNTERFEIT = 0.58f
         const val MIN_MARGIN = 0.20f
-        val CLASSES = listOf(
+
+        // Note: counterfeit_etb_classification.py passes OpenCV BGR frames directly to predict_image.
+        // Flip this to true only if device tests against real sample notes show higher accuracy in BGR.
+        private const val USE_BGR_CHANNEL_ORDER = false
+
+        val DEFAULT_CLASSES = listOf(
             "genuine_200_etb",
             "counterfeit_200_etb",
             "genuine_100_etb",
             "counterfeit_100_etb"
         )
+        val CLASSES get() = DEFAULT_CLASSES
     }
 
     init {
         initScope.launch {
-            initInterpreter()
+            classLabels = loadLabelsFromAssets()
+            mixedInterpreter = loadInterpreter(mixedModelFileName, "mixed/worn")
+            newNoteInterpreter = loadInterpreter(newNoteModelFileName, "new-notes")
         }
     }
 
     /**
-     * Initializes the TFLite interpreter by loading the model file from assets.
+     * Reads class labels from assets/labels.txt if available, otherwise falls back to DEFAULT_CLASSES.
      */
-    private fun initInterpreter() {
-        if (isClosed) return
-        val assetPath = findModelAssetPath()
+    private fun loadLabelsFromAssets(): List<String> {
+        return try {
+            val loaded = context.assets.open(labelsFileName).bufferedReader().useLines { lines ->
+                lines.map { it.trim() }.filter { it.isNotEmpty() }.toList()
+            }
+            if (loaded.size >= 4) loaded else DEFAULT_CLASSES
+        } catch (_: Exception) {
+            DEFAULT_CLASSES
+        }
+    }
+
+    /**
+     * Memory-maps and initializes a single TFLite interpreter from assets/ or assets/models/.
+     */
+    private fun loadInterpreter(fileName: String, role: String): Interpreter? {
+        if (isClosed) return null
+        val assetPath = findAssetPath(fileName)
         if (assetPath == null) {
-            Log.i(TAG, "TFLite model ($modelFileName) not bundled in assets; model unavailable")
-            return
+            Log.i(TAG, "TFLite $role model ($fileName) not found in assets.")
+            return null
         }
 
-        try {
-            context.assets.openFd(assetPath).use { assetFileDescriptor ->
-                FileInputStream(assetFileDescriptor.fileDescriptor).use { inputStream ->
-                    val fileChannel = inputStream.channel
-                    val startOffset = assetFileDescriptor.startOffset
-                    val declaredLength = assetFileDescriptor.declaredLength
-                    val modelBuffer = fileChannel.map(FileChannel.MapMode.READ_ONLY, startOffset, declaredLength)
-
+        return try {
+            context.assets.openFd(assetPath).use { afd ->
+                FileInputStream(afd.fileDescriptor).use { input ->
+                    val channel = input.channel
+                    val buffer = channel.map(FileChannel.MapMode.READ_ONLY, afd.startOffset, afd.declaredLength)
                     val options = Interpreter.Options().apply {
                         setNumThreads(4)
                     }
-                    val created = Interpreter(modelBuffer, options)
+                    val created = Interpreter(buffer, options)
                     synchronized(interpreterLock) {
                         if (isClosed) {
                             created.close()
+                            null
                         } else {
-                            interpreter = created
-                            Log.i(TAG, "DenseNet121 TFLite Model loaded successfully from assets: $assetPath")
+                            val inShape = created.getInputTensor(0).shape().joinToString("x")
+                            val outShape = created.getOutputTensor(0).shape().joinToString("x")
+                            Log.i(TAG, "Loaded $role model ($assetPath) input=$inShape output=$outShape")
+                            created
                         }
                     }
                 }
             }
         } catch (e: Exception) {
-            Log.w(TAG, "Could not initialize TFLite model from assets", e)
+            Log.w(TAG, "Could not initialize TFLite $role model ($fileName)", e)
+            null
         }
     }
 
-    private fun findModelAssetPath(): String? {
+    /**
+     * Locates a model asset in either the assets root or assets/models/.
+     */
+    private fun findAssetPath(fileName: String): String? {
         return try {
             val rootAssets = context.assets.list("").orEmpty()
-            if (modelFileName in rootAssets) {
-                return modelFileName
-            }
+            if (fileName in rootAssets) return fileName
             val modelDirAssets = context.assets.list("models").orEmpty()
-            if (modelFileName in modelDirAssets) {
-                return "models/$modelFileName"
-            }
+            if (fileName in modelDirAssets) return "models/$fileName"
             null
         } catch (_: Exception) {
             null
@@ -100,17 +139,26 @@ class BanknoteClassifier(private val context: Context) {
     }
 
     /**
-     * Returns whether the TFLite model interpreter is successfully loaded.
+     * Returns whether at least one bundled TFLite model interpreter is loaded.
      */
-    fun isModelLoaded(): Boolean = interpreter != null
+    fun isModelLoaded(): Boolean = mixedInterpreter != null || newNoteInterpreter != null
 
     /**
-     * Classifies the provided bitmap using the TFLite model, enhancing dim/low-quality images
-     * and checking alternate orientations for portrait or uncertain photos.
+     * Returns the names of whichever TFLite models are currently loaded in memory.
+     */
+    fun loadedModelNames(): List<String> = buildList {
+        if (mixedInterpreter != null) add(mixedModelFileName)
+        if (newNoteInterpreter != null) add(newNoteModelFileName)
+    }
+
+    /**
+     * Classifies a banknote bitmap across sensible orientations using the worn/mixed DenseNet121
+     * model, cross-checking with the new-banknotes DenseNet121 model when available.
      */
     fun classifyBanknote(bitmap: Bitmap, targetDenomination: Int = 0): ClassificationResult {
-        val inter = interpreter
-        if (inter == null) {
+        val primary = mixedInterpreter ?: newNoteInterpreter
+        val secondary = if (mixedInterpreter != null) newNoteInterpreter else null
+        if (primary == null) {
             return uncertainResult(
                 reason = "The AI model file is missing from this build, so the note cannot be checked.",
                 denomination = targetDenomination
@@ -118,46 +166,20 @@ class BanknoteClassifier(private val context: Context) {
         }
 
         return try {
-            val isPortrait = bitmap.height > (bitmap.width * 1.15f)
-            val orientations = if (isPortrait) listOf(90f, 270f) else listOf(0f, 180f)
-
-            var bestResult: ClassificationResult? = null
-            val definiteResults = mutableListOf<ClassificationResult>()
-            for (angle in orientations) {
-                val oriented = ImagePreprocessor.rotateBitmap(bitmap, angle)
-                val result = runSingleInference(inter, oriented, targetDenomination)
-                if (oriented !== bitmap && !oriented.isRecycled) {
-                    oriented.recycle()
-                }
-                if (bestResult == null || isBetterResult(result, bestResult)) {
-                    bestResult = result
-                }
-                if (!result.isUncertain) {
-                    definiteResults.add(result)
-                    // Accept a confident upright/landscape result immediately without trying flipped angles.
-                    if (!isPortrait && angle == 0f && (!result.isGenuine || result.confidence >= 0.90f)) {
-                        break
-                    }
-                }
+            val primaryResult = evaluateAcrossOrientations(primary, bitmap, targetDenomination)
+            if (secondary == null) {
+                return primaryResult
             }
 
-            // If orientations strongly disagree on genuine vs suspect, do not guess Genuine.
-            val hasGenuine = definiteResults.any { it.isGenuine }
-            val hasCounterfeit = definiteResults.any { !it.isGenuine }
-            if (hasGenuine && hasCounterfeit) {
-                val suspectResult = definiteResults.first { !it.isGenuine }
-                return uncertainResult(
-                    reason = "Orientation check gave mixed signals. Try Cloud AI screening or inspect the note carefully by hand.",
-                    denomination = suspectResult.denomination,
-                    confidence = suspectResult.confidence,
-                    probabilities = suspectResult.allProbabilities
-                )
+            // Cross-check with the companion new-notes DenseNet121 model when primary is uncertain
+            // or borderline so crisp/new notes benefit from both models without slowing clear hits.
+            val shouldCrossCheck = primaryResult.isUncertain || primaryResult.confidence < 0.90f
+            if (!shouldCrossCheck) {
+                return primaryResult
             }
 
-            bestResult ?: uncertainResult(
-                reason = "Could not analyse the photo. Please try again or verify with Cloud AI.",
-                denomination = targetDenomination
-            )
+            val secondaryResult = evaluateAcrossOrientations(secondary, bitmap, targetDenomination)
+            mergeModelResults(primaryResult, secondaryResult, targetDenomination)
         } catch (e: Exception) {
             Log.e(TAG, "Error running TFLite inference", e)
             uncertainResult(
@@ -167,39 +189,132 @@ class BanknoteClassifier(private val context: Context) {
         }
     }
 
+    /**
+     * Runs one TFLite interpreter across landscape or portrait orientations and guards against conflicts.
+     */
+    private fun evaluateAcrossOrientations(
+        inter: Interpreter,
+        bitmap: Bitmap,
+        targetDenomination: Int
+    ): ClassificationResult {
+        val isPortrait = bitmap.height > (bitmap.width * 1.15f)
+        val orientations = if (isPortrait) listOf(90f, 270f) else listOf(0f, 180f)
+
+        var bestResult: ClassificationResult? = null
+        val definiteResults = mutableListOf<ClassificationResult>()
+        for (angle in orientations) {
+            val oriented = ImagePreprocessor.rotateBitmap(bitmap, angle)
+            val result = runSingleInference(inter, oriented, targetDenomination)
+            if (oriented !== bitmap && !oriented.isRecycled) {
+                oriented.recycle()
+            }
+            if (bestResult == null || isBetterResult(result, bestResult)) {
+                bestResult = result
+            }
+            if (!result.isUncertain) {
+                definiteResults.add(result)
+                if (!isPortrait && angle == 0f && (!result.isGenuine || result.confidence >= 0.90f)) {
+                    break
+                }
+            }
+        }
+
+        val hasGenuine = definiteResults.any { it.isGenuine }
+        val hasCounterfeit = definiteResults.any { !it.isGenuine }
+        if (hasGenuine && hasCounterfeit) {
+            val suspectResult = definiteResults.first { !it.isGenuine }
+            return uncertainResult(
+                reason = "Orientation check gave mixed signals. Try Cloud AI screening or inspect the note carefully by hand.",
+                denomination = suspectResult.denomination,
+                confidence = suspectResult.confidence,
+                probabilities = suspectResult.allProbabilities
+            )
+        }
+
+        return bestResult ?: uncertainResult(
+            reason = "Could not analyse the photo. Please try again or verify with Cloud AI.",
+            denomination = targetDenomination
+        )
+    }
+
+    /**
+     * Combines results from the mixed/worn and new-banknotes DenseNet121 models conservatively.
+     */
+    private fun mergeModelResults(
+        primary: ClassificationResult,
+        secondary: ClassificationResult,
+        targetDenomination: Int
+    ): ClassificationResult {
+        if (primary.isUncertain && !secondary.isUncertain) return secondary
+        if (!primary.isUncertain && secondary.isUncertain) return primary
+        if (primary.isUncertain && secondary.isUncertain) {
+            return if (secondary.confidence > primary.confidence) secondary else primary
+        }
+        // Never guess Genuine if the two DenseNet121 models disagree on authenticity.
+        if (primary.isGenuine != secondary.isGenuine) {
+            val denom = if (targetDenomination in listOf(100, 200)) targetDenomination else primary.denomination
+            val suspect = if (!primary.isGenuine) primary else secondary
+            return uncertainResult(
+                reason = "The two on-device models disagreed. Inspect the note carefully by hand or run Cloud AI screening.",
+                denomination = denom,
+                confidence = suspect.confidence,
+                probabilities = suspect.allProbabilities
+            )
+        }
+        return if (secondary.confidence > primary.confidence) secondary else primary
+    }
+
+    /**
+     * Picks whichever classification result is more decisive and confident.
+     */
     private fun isBetterResult(candidate: ClassificationResult, current: ClassificationResult): Boolean {
         if (!candidate.isUncertain && current.isUncertain) return true
         if (candidate.isUncertain && !current.isUncertain) return false
         return candidate.confidence > current.confidence
     }
 
+    /**
+     * Resizes and normalizes one oriented bitmap to match the interpreter's tensor shape and runs inference.
+     */
     private fun runSingleInference(
         inter: Interpreter,
         bitmap: Bitmap,
         targetDenomination: Int
     ): ClassificationResult {
-        val scaled = Bitmap.createScaledBitmap(bitmap, INPUT_SIZE, INPUT_SIZE, true)
-        val byteBuffer = ByteBuffer.allocateDirect(1 * INPUT_SIZE * INPUT_SIZE * 3 * 4)
+        val inputShape = inter.getInputTensor(0).shape()
+        val inputH = if (inputShape.size >= 3 && inputShape[1] > 0) inputShape[1] else INPUT_SIZE
+        val inputW = if (inputShape.size >= 3 && inputShape[2] > 0) inputShape[2] else INPUT_SIZE
+        val outputShape = inter.getOutputTensor(0).shape()
+        val outputCount = if (outputShape.size >= 2 && outputShape[1] > 0) outputShape[1] else classLabels.size
+
+        val scaled = Bitmap.createScaledBitmap(bitmap, inputW, inputH, true)
+        val byteBuffer = ByteBuffer.allocateDirect(1 * inputH * inputW * 3 * 4)
         byteBuffer.order(ByteOrder.nativeOrder())
         byteBuffer.rewind()
 
-        val intValues = IntArray(INPUT_SIZE * INPUT_SIZE)
-        scaled.getPixels(intValues, 0, INPUT_SIZE, 0, 0, INPUT_SIZE, INPUT_SIZE)
+        val intValues = IntArray(inputH * inputW)
+        scaled.getPixels(intValues, 0, inputW, 0, 0, inputW, inputH)
 
         var pixelIdx = 0
-        for (i in 0 until INPUT_SIZE) {
-            for (j in 0 until INPUT_SIZE) {
+        for (i in 0 until inputH) {
+            for (j in 0 until inputW) {
                 val pixel = intValues[pixelIdx++]
                 val r = ((pixel shr 16) and 0xFF) / 255.0f
                 val g = ((pixel shr 8) and 0xFF) / 255.0f
                 val b = (pixel and 0xFF) / 255.0f
-                byteBuffer.putFloat(r)
-                byteBuffer.putFloat(g)
-                byteBuffer.putFloat(b)
+                if (USE_BGR_CHANNEL_ORDER) {
+                    byteBuffer.putFloat(b)
+                    byteBuffer.putFloat(g)
+                    byteBuffer.putFloat(r)
+                } else {
+                    byteBuffer.putFloat(r)
+                    byteBuffer.putFloat(g)
+                    byteBuffer.putFloat(b)
+                }
             }
         }
 
-        val outputProbArray = Array(1) { FloatArray(CLASSES.size) }
+        val outputProbArray = Array(1) { FloatArray(outputCount) }
         inter.run(byteBuffer, outputProbArray)
         if (scaled !== bitmap && !scaled.isRecycled) {
             scaled.recycle()
@@ -212,12 +327,13 @@ class BanknoteClassifier(private val context: Context) {
             softmax(rawOutputs)
         }
 
+        val labels = if (classLabels.size == probabilities.size) classLabels else DEFAULT_CLASSES
         val probMap = mutableMapOf<String, Float>()
         var maxIndex = 0
         var maxProb = probabilities[0]
         var secondProb = 0f
         for (idx in probabilities.indices) {
-            val label = CLASSES[idx]
+            val label = labels.getOrElse(idx) { "class_$idx" }
             val p = probabilities[idx]
             probMap[label] = p
             if (p > maxProb) {
@@ -229,7 +345,7 @@ class BanknoteClassifier(private val context: Context) {
             }
         }
 
-        val predictedLabel = CLASSES[maxIndex]
+        val predictedLabel = labels.getOrElse(maxIndex) { "uncertain" }
         val isGenuine = predictedLabel.startsWith("genuine")
         val denomination = if (predictedLabel.contains("200")) 200 else 100
         val margin = maxProb - secondProb
@@ -320,14 +436,16 @@ class BanknoteClassifier(private val context: Context) {
     }
 
     /**
-     * Closes the TFLite interpreter and releases resources.
+     * Closes both TFLite interpreters and releases native resources.
      */
     fun close() {
         synchronized(interpreterLock) {
             isClosed = true
             initScope.cancel()
-            interpreter?.close()
-            interpreter = null
+            mixedInterpreter?.close()
+            mixedInterpreter = null
+            newNoteInterpreter?.close()
+            newNoteInterpreter = null
         }
     }
 }

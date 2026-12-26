@@ -115,6 +115,7 @@ dependencies {
   implementation(libs.coil.compose)
   implementation(libs.tensorflow.lite)
   implementation(libs.mlkit.text.recognition)
+  implementation(libs.mlkit.barcode.scanning)
   implementation(libs.converter.moshi)
   implementation(libs.firebase.ai)
   implementation(libs.firebase.firestore)

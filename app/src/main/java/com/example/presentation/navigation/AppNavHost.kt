@@ -26,6 +26,7 @@ import com.example.presentation.screens.history.ScanHistoryScreen
 import com.example.presentation.screens.home.HomeScreen
 import com.example.presentation.screens.manual.ManualGuideScreen
 import com.example.presentation.screens.map.FraudMapScreen
+import com.example.presentation.screens.payment.PaymentCheckScreen
 import com.example.presentation.screens.policy.PolicyCenterScreen
 import com.example.presentation.screens.policy.PolicyCenterTab
 import com.example.presentation.screens.report.IncidentReportScreen
@@ -127,6 +128,7 @@ fun AppNavHost(
                     onNavigateToIntel = { navController.navigate(Routes.INTELLIGENCE) },
                     onNavigateToHistory = { navController.navigate(Routes.HISTORY) },
                     onNavigateToSerialLookup = { navController.navigate(Routes.serialLookupRoute()) },
+                    onNavigateToPaymentCheck = { navController.navigate(Routes.PAYMENT_CHECK) },
                     onNavigateToPolicyCenter = { tab ->
                         navController.navigate(Routes.policyCenterRoute(tab.name))
                     },
@@ -382,6 +384,12 @@ fun AppNavHost(
                         navController.navigate(Routes.REPORT)
                     },
                     onNavigateToScan = { navController.navigate(Routes.SCANNER) },
+                    onBackClick = { navController.popBackStack() }
+                )
+            }
+
+            composable(Routes.PAYMENT_CHECK) {
+                PaymentCheckScreen(
                     onBackClick = { navController.popBackStack() }
                 )
             }
