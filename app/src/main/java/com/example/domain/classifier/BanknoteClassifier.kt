@@ -49,9 +49,187 @@ class BanknoteClassifier(private val context: Context) {
     companion object {
         private const val TAG = "BanknoteClassifier"
         const val INPUT_SIZE = 224
-        const val MIN_CONFIDENCE_GENUINE = 0.78f
-        const val MIN_CONFIDENCE_COUNTERFEIT = 0.58f
+        const val MIN_CONFIDENCE_GENUINE = 0.72f
+        const val MIN_CONFIDENCE_COUNTERFEIT = 0.80f
         const val MIN_MARGIN = 0.20f
+        const val MIN_MARGIN_COUNTERFEIT = 0.28f
+        const val HIGH_CONFIDENCE_EARLY_EXIT = 0.92f
+        const val LOCAL_GENUINE_SKIP_CLOUD = 0.80f
+        const val LOCAL_SUSPECT_SKIP_CLOUD = 0.92f
+
+        /**
+         * Returns true when a 0-degree landscape scan is decisive enough to skip the 180-degree check.
+         */
+        internal fun shouldEarlyExitOrientation(isPortrait: Boolean, angle: Float, result: ClassificationResult): Boolean {
+            return !isPortrait && angle == 0f && !result.isUncertain && result.confidence >= HIGH_CONFIDENCE_EARLY_EXIT
+        }
+
+        /**
+         * Evaluates class probabilities conservatively so ambiguous notes return uncertain instead of fake.
+         */
+        internal fun evaluateProbabilities(
+            probabilities: FloatArray,
+            labels: List<String>,
+            targetDenomination: Int
+        ): ClassificationResult {
+            val effectiveLabels = if (labels.size == probabilities.size) labels else DEFAULT_CLASSES
+            val probMap = mutableMapOf<String, Float>()
+            var maxIndex = 0
+            var maxProb = -1f
+            var secondProb = -1f
+            for (idx in probabilities.indices) {
+                val label = effectiveLabels.getOrElse(idx) { "class_$idx" }
+                val p = probabilities[idx]
+                probMap[label] = p
+                if (p > maxProb) {
+                    secondProb = maxProb
+                    maxProb = p
+                    maxIndex = idx
+                } else if (p > secondProb) {
+                    secondProb = p
+                }
+            }
+            if (secondProb < 0f) secondProb = 0f
+
+            val predictedLabel = effectiveLabels.getOrElse(maxIndex) { "uncertain" }
+            val isGenuine = predictedLabel.startsWith("genuine")
+            val denomination = if (predictedLabel.contains("200")) 200 else 100
+            val margin = maxProb - secondProb
+
+            if (targetDenomination in listOf(100, 200) && denomination != targetDenomination) {
+                return buildUncertainResult(
+                    reason = "On-device model saw $denomination ETB, which does not match your selected $targetDenomination ETB. Try Cloud AI screening or switch denomination.",
+                    denomination = targetDenomination,
+                    confidence = maxProb,
+                    probabilities = probMap
+                )
+            }
+
+            val requiredConfidence = if (isGenuine) MIN_CONFIDENCE_GENUINE else MIN_CONFIDENCE_COUNTERFEIT
+            val requiredMargin = if (isGenuine) MIN_MARGIN else MIN_MARGIN_COUNTERFEIT
+            if (maxProb < requiredConfidence || margin < requiredMargin) {
+                val pct = (maxProb * 100).toInt()
+                return buildUncertainResult(
+                    reason = "Only $pct% sure on-device. Hold the note flat in brighter, even light and scan again.",
+                    denomination = if (targetDenomination in listOf(100, 200)) targetDenomination else denomination,
+                    confidence = maxProb,
+                    probabilities = probMap
+                )
+            }
+
+            val defects = if (!isGenuine) {
+                listOf("AI model found visual patterns that do not match a genuine $denomination ETB note")
+            } else {
+                emptyList()
+            }
+
+            return ClassificationResult(
+                label = predictedLabel,
+                isGenuine = isGenuine,
+                denomination = denomination,
+                confidence = maxProb,
+                serialNumber = "",
+                defects = defects,
+                rawLabel = predictedLabel,
+                allProbabilities = probMap,
+                isUncertain = false,
+                uncertainReason = ""
+            )
+        }
+
+        /**
+         * Determines whether the scanner should ask Cloud AI to cross-check an on-device result.
+         */
+        internal fun shouldEscalateToCloud(useCloudFallback: Boolean, localResult: ClassificationResult?): Boolean {
+            if (!useCloudFallback) return false
+            if (localResult == null || localResult.isUncertain) return true
+            return if (localResult.isGenuine) {
+                localResult.confidence < LOCAL_GENUINE_SKIP_CLOUD
+            } else {
+                localResult.confidence < LOCAL_SUSPECT_SKIP_CLOUD
+            }
+        }
+
+        /**
+         * Combines an on-device result with a Cloud AI result without letting disagreements silently scream fake.
+         */
+        internal fun mergeLocalAndCloud(
+            localResult: ClassificationResult?,
+            cloudResult: ClassificationResult,
+            targetDenomination: Int,
+            isAm: Boolean = false
+        ): ClassificationResult {
+            val cloudUnavailable = cloudResult.isUncertain && cloudResult.confidence == 0f
+            return when {
+                localResult != null && cloudUnavailable -> localResult
+                localResult != null && cloudResult.isUncertain && !localResult.isUncertain -> localResult
+                localResult != null && !localResult.isUncertain && !cloudResult.isUncertain &&
+                    localResult.isGenuine != cloudResult.isGenuine -> {
+                    val denom = when {
+                        targetDenomination in listOf(100, 200) -> targetDenomination
+                        localResult.denomination in listOf(100, 200) -> localResult.denomination
+                        cloudResult.denomination in listOf(100, 200) -> cloudResult.denomination
+                        else -> 0
+                    }
+                    val reason = if (isAm) {
+                        "የመሳሪያ AI እና የደመና AI አልተስማሙም። ብሩን በደማቅ እና እኩል ብርሃን ላይ ዘርግተው እንደገና ይቃኙ ወይም በእጅ ያረጋግጡ።"
+                    } else {
+                        "On-device and Cloud AI disagreed on this photo. Place the note flat in bright, even light and scan again, or inspect security features by hand."
+                    }
+                    val neutralConfidence = minOf(localResult.confidence, cloudResult.confidence)
+                    ClassificationResult(
+                        label = "uncertain",
+                        isGenuine = false,
+                        denomination = denom,
+                        confidence = neutralConfidence,
+                        serialNumber = "",
+                        defects = cloudResult.defects,
+                        rawLabel = "model_disagreement",
+                        allProbabilities = localResult.allProbabilities,
+                        isUncertain = true,
+                        uncertainReason = reason,
+                        analysisSource = cloudResult.analysisSource,
+                        screeningSummary = reason,
+                        visibleChecks = cloudResult.visibleChecks
+                    )
+                }
+                localResult != null && localResult.allProbabilities.isNotEmpty() -> {
+                    cloudResult.copy(
+                        denomination = if (cloudResult.denomination in listOf(100, 200)) {
+                            cloudResult.denomination
+                        } else {
+                            localResult.denomination
+                        },
+                        allProbabilities = localResult.allProbabilities
+                    )
+                }
+                else -> cloudResult
+            }
+        }
+
+        /**
+         * Creates an uncertain ClassificationResult with the given reason and metadata.
+         */
+        internal fun buildUncertainResult(
+            reason: String,
+            denomination: Int = 0,
+            confidence: Float = 0f,
+            probabilities: Map<String, Float> = emptyMap()
+        ): ClassificationResult {
+            val denom = if (denomination in listOf(100, 200)) denomination else 0
+            return ClassificationResult(
+                label = "uncertain",
+                isGenuine = false,
+                denomination = denom,
+                confidence = confidence,
+                serialNumber = "",
+                defects = emptyList(),
+                rawLabel = "uncertain",
+                allProbabilities = probabilities,
+                isUncertain = true,
+                uncertainReason = reason
+            )
+        }
 
         // Note: counterfeit_etb_classification.py passes OpenCV BGR frames directly to predict_image.
         // Flip this to true only if device tests against real sample notes show higher accuracy in BGR.
@@ -226,7 +404,7 @@ class BanknoteClassifier(private val context: Context) {
             }
             if (!result.isUncertain) {
                 definiteResults.add(result)
-                if (!isPortrait && angle == 0f && (!result.isGenuine || result.confidence >= 0.90f)) {
+                if (shouldEarlyExitOrientation(isPortrait, angle, result)) {
                     break
                 }
             }
@@ -235,12 +413,18 @@ class BanknoteClassifier(private val context: Context) {
         val hasGenuine = definiteResults.any { it.isGenuine }
         val hasCounterfeit = definiteResults.any { !it.isGenuine }
         if (hasGenuine && hasCounterfeit) {
+            val genuineResult = definiteResults.first { it.isGenuine }
             val suspectResult = definiteResults.first { !it.isGenuine }
+            val denom = when {
+                targetDenomination in listOf(100, 200) -> targetDenomination
+                genuineResult.denomination in listOf(100, 200) -> genuineResult.denomination
+                else -> suspectResult.denomination
+            }
             return uncertainResult(
                 reason = "Orientation check gave mixed signals. Try Cloud AI screening or inspect the note carefully by hand.",
-                denomination = suspectResult.denomination,
-                confidence = suspectResult.confidence,
-                probabilities = suspectResult.allProbabilities
+                denomination = denom,
+                confidence = minOf(genuineResult.confidence, suspectResult.confidence),
+                probabilities = genuineResult.allProbabilities
             )
         }
 
@@ -265,7 +449,6 @@ class BanknoteClassifier(private val context: Context) {
         }
         // Never guess Genuine if the two DenseNet121 models disagree on authenticity.
         if (primary.isGenuine != secondary.isGenuine) {
-            val suspect = if (!primary.isGenuine) primary else secondary
             val denom = when {
                 targetDenomination in listOf(100, 200) -> targetDenomination
                 primary.denomination in listOf(100, 200) -> primary.denomination
@@ -275,8 +458,8 @@ class BanknoteClassifier(private val context: Context) {
             return uncertainResult(
                 reason = "On-device models disagreed on this photo. Place the note flat in bright even light and scan again.",
                 denomination = denom,
-                confidence = suspect.confidence,
-                probabilities = suspect.allProbabilities
+                confidence = minOf(primary.confidence, secondary.confidence),
+                probabilities = primary.allProbabilities
             )
         }
         return if (secondary.confidence > primary.confidence) secondary else primary
@@ -346,67 +529,12 @@ class BanknoteClassifier(private val context: Context) {
         }
 
         val labels = if (classLabels.size == probabilities.size) classLabels else DEFAULT_CLASSES
-        val probMap = mutableMapOf<String, Float>()
-        var maxIndex = 0
-        var maxProb = probabilities[0]
-        var secondProb = 0f
-        for (idx in probabilities.indices) {
-            val label = labels.getOrElse(idx) { "class_$idx" }
-            val p = probabilities[idx]
-            probMap[label] = p
-            if (p > maxProb) {
-                secondProb = maxProb
-                maxProb = p
-                maxIndex = idx
-            } else if (p > secondProb) {
-                secondProb = p
-            }
-        }
-
-        val predictedLabel = labels.getOrElse(maxIndex) { "uncertain" }
-        val isGenuine = predictedLabel.startsWith("genuine")
-        val denomination = if (predictedLabel.contains("200")) 200 else 100
-        val margin = maxProb - secondProb
-        Log.i(TAG, "target=$targetDenomination predicted=$predictedLabel (${(maxProb * 100).toInt()}%, margin=${(margin * 100).toInt()}%) probs=$probMap")
-
-        if (targetDenomination in listOf(100, 200) && denomination != targetDenomination) {
-            return uncertainResult(
-                reason = "On-device model saw $denomination ETB, which does not match your selected $targetDenomination ETB. Try Cloud AI screening or switch denomination.",
-                denomination = targetDenomination,
-                confidence = maxProb,
-                probabilities = probMap
-            )
-        }
-
-        val requiredConfidence = if (isGenuine) MIN_CONFIDENCE_GENUINE else MIN_CONFIDENCE_COUNTERFEIT
-        if (maxProb < requiredConfidence || margin < MIN_MARGIN) {
-            val pct = (maxProb * 100).toInt()
-            return uncertainResult(
-                reason = "Only $pct% sure on-device. Hold the note flat in brighter, even light and scan again.",
-                denomination = if (targetDenomination in listOf(100, 200)) targetDenomination else denomination,
-                confidence = maxProb,
-                probabilities = probMap
-            )
-        }
-
-        val defects = if (!isGenuine) {
-            listOf("AI model found visual patterns that do not match a genuine $denomination ETB note")
-        } else {
-            emptyList()
-        }
-
-        return ClassificationResult(
-            label = predictedLabel,
-            isGenuine = isGenuine,
-            denomination = denomination,
-            confidence = maxProb,
-            serialNumber = "",
-            defects = defects,
-            rawLabel = predictedLabel,
-            allProbabilities = probMap,
-            isUncertain = false,
-            uncertainReason = ""
+        val evaluated = evaluateProbabilities(probabilities, labels, targetDenomination)
+        Log.i(
+            TAG,
+            "target=$targetDenomination predicted=${evaluated.rawLabel} (${(evaluated.confidence * 100).toInt()}%, uncertain=${evaluated.isUncertain}) probs=${evaluated.allProbabilities}"
         )
+        return evaluated
     }
 
     /**
@@ -437,21 +565,12 @@ class BanknoteClassifier(private val context: Context) {
         denomination: Int = 0,
         confidence: Float = 0f,
         probabilities: Map<String, Float> = emptyMap()
-    ): ClassificationResult {
-        val denom = if (denomination in listOf(100, 200)) denomination else 0
-        return ClassificationResult(
-            label = "uncertain",
-            isGenuine = false,
-            denomination = denom,
-            confidence = confidence,
-            serialNumber = "",
-            defects = emptyList(),
-            rawLabel = "uncertain",
-            allProbabilities = probabilities,
-            isUncertain = true,
-            uncertainReason = reason
-        )
-    }
+    ): ClassificationResult = buildUncertainResult(
+        reason = reason,
+        denomination = denomination,
+        confidence = confidence,
+        probabilities = probabilities
+    )
 
     /**
      * Closes both TFLite interpreters and releases native resources.

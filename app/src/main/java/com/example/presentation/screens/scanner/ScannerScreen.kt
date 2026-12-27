@@ -307,13 +307,12 @@ fun ScannerScreen(
                 null
             }
 
-            // Cross-check with Cloud AI when enabled for uncertain, suspect, or borderline genuine notes.
-            val shouldEscalateToCloud = useCloudFallback && (
-                localResult == null ||
-                    localResult.isUncertain ||
-                    !localResult.isGenuine ||
-                    localResult.confidence < 0.92f
-                )
+            // Cross-check with Cloud AI when enabled for uncertain notes, low-confidence genuine notes,
+            // or non-extreme suspect results so genuine notes aren't falsely flagged.
+            val shouldEscalateToCloud = BanknoteClassifier.shouldEscalateToCloud(
+                useCloudFallback = useCloudFallback,
+                localResult = localResult
+            )
 
             // Only pause for Cloud AI consent if the on-device models could not load or gave an uncertain result.
             if (sampleSpecimen == null &&
@@ -336,24 +335,12 @@ fun ScannerScreen(
                         bitmap = bitmap,
                         targetDenomination = targetDenom
                     )
-                    val cloudUnavailable = cloudResult.isUncertain && cloudResult.confidence == 0f
-                    when {
-                        // Never overwrite a real on-device result (even an uncertain one with denomination/tips)
-                        // with a Firebase App Check or network failure message.
-                        localResult != null && cloudUnavailable -> localResult
-                        localResult != null && cloudResult.isUncertain && !localResult.isUncertain -> localResult
-                        localResult != null && localResult.allProbabilities.isNotEmpty() -> {
-                            cloudResult.copy(
-                                denomination = if (cloudResult.denomination in listOf(100, 200)) {
-                                    cloudResult.denomination
-                                } else {
-                                    localResult.denomination
-                                },
-                                allProbabilities = localResult.allProbabilities
-                            )
-                        }
-                        else -> cloudResult
-                    }
+                    BanknoteClassifier.mergeLocalAndCloud(
+                        localResult = localResult,
+                        cloudResult = cloudResult,
+                        targetDenomination = targetDenom,
+                        isAm = isAm
+                    )
                 }
                 localResult != null -> localResult
                 else -> ClassificationResult(

@@ -218,7 +218,7 @@ fun detectProvider(text: String, officialUrls: List<String> = emptyList()): Paym
 /**
  * Holds structured fields extracted from a CBE "Transaction Summary" paragraph.
  */
-private data class CbeSummaryFields(
+internal data class CbeSummaryFields(
     val amount: BigDecimal?,
     val sender: String?,
     val receiver: String?,
@@ -229,7 +229,7 @@ private data class CbeSummaryFields(
 /**
  * Extracts amount, sender, receiver, date, and FT reference from CBE's narrative summary text.
  */
-private fun parseCbeSummarySentence(ocrText: String): CbeSummaryFields? {
+internal fun parseCbeSummarySentence(ocrText: String): CbeSummaryFields? {
     val collapsed = ocrText.replace(Regex("\\s+"), " ").trim()
     val match = CBE_SUMMARY_REGEX.find(collapsed) ?: return null
     val amount = normalizeAmountString(match.groupValues[1])

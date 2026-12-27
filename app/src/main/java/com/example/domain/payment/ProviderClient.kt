@@ -6,9 +6,18 @@ import android.graphics.Color
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import android.util.Log
+import android.webkit.SslErrorHandler
+import android.webkit.WebResourceRequest
+import android.webkit.WebResourceResponse
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.net.http.SslError
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlin.coroutines.resume
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -34,6 +43,8 @@ private const val MAX_REDIRECTS = 5
 private const val MAX_NETWORK_ATTEMPTS = 2
 private const val PDF_RENDER_SCALE = 2f
 private const val MAX_PDF_BITMAP_SIDE_PX = 2400
+private const val WEBVIEW_RENDER_TIMEOUT_MS = 14_000L
+private const val WEBVIEW_POLL_INTERVAL_MS = 500L
 private const val USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
@@ -82,12 +93,20 @@ object ProviderHosts {
     const val TELEBIRR_RECEIPT_URL_TEMPLATE = "https://transactioninfo.ethiotelecom.et/receipt/{id}"
 
     const val CBE_RECEIPT_HOST = "mbreciept.cbe.com.et"
+    const val CBE_RECEIPT_ALT_HOST = "mbreceipt.cbe.com.et"
+    const val CBE_API_HOST = "mb.cbe.com.et"
     const val CBE_RECEIPT_PORT = 443
     const val CBE_LEGACY_HOST = "apps.cbe.com.et"
     const val CBE_LEGACY_PORT = 100
 
     const val CBE_RECEIPT_URL_TEMPLATE = "https://mbreciept.cbe.com.et/{id}"
     val ALLOWED_CBE_HOSTS: List<String> = listOf(CBE_RECEIPT_HOST, CBE_LEGACY_HOST)
+    val ALLOWED_CBE_WEBVIEW_HOSTS: List<String> = listOf(
+        CBE_RECEIPT_HOST,
+        CBE_RECEIPT_ALT_HOST,
+        CBE_API_HOST,
+        CBE_LEGACY_HOST
+    )
     val ALL_ALLOWED_HOSTS: List<String> = listOf(TELEBIRR_HOST) + ALLOWED_CBE_HOSTS
 }
 
@@ -154,6 +173,27 @@ fun isAllowedOfficialHost(rawUrl: String): Boolean {
             ProviderHosts.TELEBIRR_HOST.lowercase(Locale.ROOT) -> effectivePort == ProviderHosts.TELEBIRR_PORT
             ProviderHosts.CBE_RECEIPT_HOST.lowercase(Locale.ROOT) -> effectivePort == ProviderHosts.CBE_RECEIPT_PORT
             ProviderHosts.CBE_LEGACY_HOST.lowercase(Locale.ROOT) -> effectivePort == ProviderHosts.CBE_LEGACY_PORT
+            else -> false
+        }
+    } catch (_: Exception) {
+        false
+    }
+}
+
+/**
+ * Returns true if a URL is strictly HTTPS on an official CBE receipt or API host (used inside the sandboxed WebView).
+ */
+internal fun isAllowedCbeWebViewHost(rawUrl: String): Boolean {
+    return try {
+        val uri = URI(rawUrl.trim())
+        if (uri.scheme?.lowercase(Locale.ROOT) != "https") return false
+        val host = uri.host?.lowercase(Locale.ROOT)?.trimEnd('.') ?: return false
+        val effectivePort = if (uri.port == -1) 443 else uri.port
+        when (host) {
+            ProviderHosts.CBE_LEGACY_HOST.lowercase(Locale.ROOT) -> effectivePort == ProviderHosts.CBE_LEGACY_PORT
+            ProviderHosts.CBE_RECEIPT_HOST.lowercase(Locale.ROOT),
+            ProviderHosts.CBE_RECEIPT_ALT_HOST.lowercase(Locale.ROOT),
+            ProviderHosts.CBE_API_HOST.lowercase(Locale.ROOT) -> effectivePort == 443
             else -> false
         }
     } catch (_: Exception) {
@@ -317,11 +357,16 @@ private suspend fun executeOfficialFetch(
                 PaymentProvider.CBE -> parseCbePage(lines, cleanId)
             }
 
-            return if (receipt != null) {
-                FetchResult.Found(receipt)
-            } else {
-                FetchResult.UnableToCheck(MSG_PAGE_UNREADABLE)
+            if (receipt != null) {
+                return FetchResult.Found(receipt)
             }
+
+            // Newer CBE mbreciept.cbe.com.et links are JS-rendered SPAs; render in a sandboxed strict-TLS WebView.
+            if (provider == PaymentProvider.CBE && !isPdf && context != null && (looksLikeJsAppShell(utf8Text, lines) || currentUrl.contains(ProviderHosts.CBE_RECEIPT_HOST, ignoreCase = true) || lines.size < 6)) {
+                return renderCbePageInWebView(context = context, url = currentUrl, expectedTxId = cleanId)
+            }
+
+            return FetchResult.UnableToCheck(MSG_PAGE_UNREADABLE)
         } catch (e: SSLException) {
             if (BuildConfig.DEBUG) {
                 Log.w(LOG_TAG, "TLS/certificate failure for $currentUrl", e)
@@ -373,6 +418,159 @@ private suspend fun executeOfficialFetch(
     }
 
     return FetchResult.UnableToCheck("Too many redirects from the provider page.")
+}
+
+/**
+ * Checks whether an HTTP 200 HTML response looks like a client-rendered JavaScript SPA shell with no receipt text yet.
+ */
+internal fun looksLikeJsAppShell(html: String, lines: List<String>): Boolean {
+    val lowerHtml = html.lowercase(Locale.ROOT)
+    val joinedLower = lines.joinToString(" ").lowercase(Locale.ROOT)
+    val hasSpaMarker = "id=\"root\"" in lowerHtml ||
+        "id='root'" in lowerHtml ||
+        "id=\"app\"" in lowerHtml ||
+        "id='app'" in lowerHtml ||
+        "<app-root" in lowerHtml ||
+        "__next" in lowerHtml ||
+        "enable javascript" in lowerHtml ||
+        "enable javascript" in joinedLower ||
+        "javascript is required" in joinedLower
+    val hasScript = "<script" in lowerHtml
+    return hasSpaMarker || (hasScript && lines.size <= 3)
+}
+
+/**
+ * Renders an official CBE mbreciept.cbe.com.et SPA page in a headless, sandboxed WebView with strict TLS
+ * verification and polls rendered text until the bank receipt appears or times out.
+ */
+private suspend fun renderCbePageInWebView(
+    context: Context,
+    url: String,
+    expectedTxId: String
+): FetchResult {
+    if (!isAllowedCbeWebViewHost(url)) {
+        return FetchResult.UnableToCheck("Blocked redirect to an unofficial website.")
+    }
+
+    var webView: WebView? = null
+    var sslFailed = false
+    var blockedHost = false
+    return try {
+        withContext(Dispatchers.Main) {
+            val view = WebView(context.applicationContext).apply {
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    allowFileAccess = false
+                    allowContentAccess = false
+                    databaseEnabled = false
+                    setSupportZoom(false)
+                    loadsImagesAutomatically = false
+                    userAgentString = USER_AGENT
+                }
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        val target = request?.url?.toString().orEmpty()
+                        return if (isAllowedCbeWebViewHost(target)) {
+                            false
+                        } else {
+                            blockedHost = true
+                            true
+                        }
+                    }
+
+                    override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
+                        val target = request?.url?.toString().orEmpty()
+                        // Strictly block plain HTTP subresources inside the headless receipt renderer.
+                        return if (target.startsWith("http://", ignoreCase = true)) {
+                            WebResourceResponse("text/plain", "UTF-8", 403, "Forbidden", emptyMap(), null)
+                        } else {
+                            super.shouldInterceptRequest(view, request)
+                        }
+                    }
+
+                    override fun onReceivedSslError(view: WebView?, handler: SslErrorHandler?, error: SslError?) {
+                        sslFailed = true
+                        handler?.cancel()
+                    }
+                }
+            }
+            webView = view
+            view.loadUrl(url)
+        }
+
+        val deadline = System.currentTimeMillis() + WEBVIEW_RENDER_TIMEOUT_MS
+        var lastLines: List<String> = emptyList()
+        while (System.currentTimeMillis() < deadline) {
+            delay(WEBVIEW_POLL_INTERVAL_MS)
+            if (sslFailed) {
+                return FetchResult.UnableToCheck(MSG_CBE_TLS_FAILED)
+            }
+            if (blockedHost) {
+                return FetchResult.UnableToCheck("Blocked redirect to an unofficial website.")
+            }
+
+            val bodyText = withContext(Dispatchers.Main) {
+                val active = webView ?: return@withContext ""
+                readWebViewBodyText(active)
+            }
+            val lines = bodyText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+            if (lines.isNotEmpty()) {
+                lastLines = lines
+                val joinedLower = lines.joinToString(" ").lowercase(Locale.ROOT)
+                if (looksLikeNotFoundPage(joinedLower)) {
+                    return FetchResult.NotFound
+                }
+                val parsed = parseCbePage(lines, expectedTxId)
+                if (parsed != null && (parsed.amount != null || parsed.receiver != null || parsed.sender != null)) {
+                    if (BuildConfig.DEBUG) {
+                        Log.d(LOG_TAG, "CBE WebView rendered ${lines.size} lines for $expectedTxId:\n${lines.take(40).joinToString("\n")}")
+                    }
+                    return FetchResult.Found(parsed)
+                }
+            }
+        }
+
+        if (BuildConfig.DEBUG) {
+            Log.w(LOG_TAG, "CBE WebView timed out after ${lastLines.size} lines for $url:\n${lastLines.take(30).joinToString("\n")}")
+        }
+        val finalParsed = parseCbePage(lastLines, expectedTxId)
+        if (finalParsed != null) {
+            FetchResult.Found(finalParsed)
+        } else {
+            FetchResult.UnableToCheck(MSG_PAGE_UNREADABLE)
+        }
+    } catch (e: Exception) {
+        if (BuildConfig.DEBUG) {
+            Log.w(LOG_TAG, "CBE WebView fallback failed for $url", e)
+        }
+        FetchResult.UnableToCheck(MSG_PAGE_UNREADABLE)
+    } finally {
+        withContext(Dispatchers.Main) {
+            try {
+                webView?.stopLoading()
+                webView?.clearHistory()
+                webView?.destroy()
+            } catch (_: Exception) {
+                // Ignore cleanup exceptions on teardown.
+            }
+        }
+    }
+}
+
+/**
+ * Evaluates document.body.innerText inside a WebView and decodes the JSON-quoted string returned by Chromium.
+ */
+private suspend fun readWebViewBodyText(webView: WebView): String = suspendCancellableCoroutine { cont ->
+    webView.evaluateJavascript("(function(){return document.body ? document.body.innerText : '';})()") { raw ->
+        val decoded = try {
+            if (raw.isNullOrBlank() || raw == "null") ""
+            else org.json.JSONArray("[$raw]").optString(0, "")
+        } catch (_: Exception) {
+            ""
+        }
+        if (cont.isActive) cont.resume(decoded)
+    }
 }
 
 /**
@@ -601,8 +799,12 @@ private fun unescapePdfString(raw: String): String {
 fun parseJsonReceipt(jsonText: String, transactionNumber: String): ProviderReceipt? {
     return try {
         val root = JSONObject(jsonText.trim())
-        val obj = root.optJSONObject("data") ?: root.optJSONObject("receipt") ?: root
-        val amountRaw = listOf("amount", "transferredAmount", "settledAmount", "totalAmount", "debitAmount")
+        val obj = root.optJSONObject("data")
+            ?: root.optJSONObject("receipt")
+            ?: root.optJSONObject("transaction")
+            ?: root.optJSONObject("result")
+            ?: root
+        val amountRaw = listOf("amount", "transferredAmount", "settledAmount", "totalAmount", "debitAmount", "debitedAmount")
             .firstNotNullOfOrNull { key ->
                 obj.opt(key)?.toString()?.takeIf { it.isNotBlank() && it != "null" }
             }
@@ -612,21 +814,26 @@ fun parseJsonReceipt(jsonText: String, transactionNumber: String): ProviderRecei
                 obj.optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
             }
             .orEmpty()
-        val sender = listOf("sender", "senderName", "payer", "payerName", "from")
+        val sender = listOf("sender", "senderName", "payer", "payerName", "from", "debitedAccountHolder")
             .firstNotNullOfOrNull { key ->
                 obj.optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
             }
-        val receiver = listOf("receiver", "receiverName", "beneficiary", "creditedParty", "creditedPartyName", "to")
+        val receiver = listOf("receiver", "receiverName", "beneficiary", "creditedParty", "creditedPartyName", "to", "creditedAccountHolder")
             .firstNotNullOfOrNull { key ->
                 obj.optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
             }
-        val dateText = listOf("date", "paymentDate", "transactionDate", "timestamp")
+        val dateText = listOf("date", "paymentDate", "transactionDate", "timestamp", "createdAt")
             .firstNotNullOfOrNull { key ->
                 obj.optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
             }
+        val refId = listOf("reference", "referenceNo", "transactionId", "transactionNumber", "ftNumber")
+            .firstNotNullOfOrNull { key ->
+                obj.optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
+            }
+            ?: transactionNumber
         if (amount == null && status.isBlank()) return null
         ProviderReceipt(
-            transactionNumber = transactionNumber,
+            transactionNumber = refId,
             amount = amount,
             status = status,
             sender = sender,
@@ -674,9 +881,11 @@ private fun looksLikeNotFoundPage(lowerText: String): Boolean {
         "no transaction found",
         "transaction not found",
         "receipt not found",
+        "receipt not available",
         "no record found",
         "invalid receipt",
         "invalid transaction",
+        "invalid link",
         "does not exist",
         "not exist",
         "no data found",
@@ -709,22 +918,25 @@ fun parseTelebirrPage(lines: List<String>, transactionNumber: String): ProviderR
 }
 
 /**
- * Parses a stripped CBE receipt page using tolerant, case-insensitive label matching.
- * Confirm these labels against a real CBE receipt page in debug logs (tag "PaymentCheck").
+ * Parses a stripped or WebView-rendered CBE receipt page, supporting both narrative "Transaction Summary"
+ * paragraphs (used by mbreciept.cbe.com.et) and tabular key/value PDF slips.
  */
 fun parseCbePage(lines: List<String>, transactionNumber: String): ProviderReceipt? {
+    val joined = lines.joinToString("\n")
+    val summary = parseCbeSummarySentence(joined)
     val status = findLabeledValue(lines, CBE_STATUS_LABELS).orEmpty().ifBlank { inferStatusKeyword(lines) }
     val amountRaw = findLabeledValue(lines, CBE_AMOUNT_LABELS)
-    val amount = amountRaw?.let(::parseAmountFromText) ?: findFirstAmountInLines(lines)
-    val sender = findLabeledValue(lines, CBE_SENDER_LABELS)
-    val receiver = findLabeledValue(lines, CBE_RECEIVER_LABELS)
-    val dateText = findLabeledValue(lines, CBE_DATE_LABELS)
+    val amount = summary?.amount ?: amountRaw?.let(::parseAmountFromText) ?: findFirstAmountInLines(lines)
+    val sender = summary?.sender ?: findLabeledValue(lines, CBE_SENDER_LABELS)
+    val receiver = summary?.receiver ?: findLabeledValue(lines, CBE_RECEIVER_LABELS)
+    val dateText = summary?.dateText ?: findLabeledValue(lines, CBE_DATE_LABELS)
+    val finalId = summary?.transactionNumber ?: transactionNumber
 
     if (amount == null && status.isBlank()) return null
     return ProviderReceipt(
-        transactionNumber = transactionNumber,
+        transactionNumber = finalId,
         amount = amount,
-        status = status,
+        status = status.ifBlank { if (summary != null) "Completed" else "" },
         sender = sender,
         receiver = receiver,
         dateText = dateText
