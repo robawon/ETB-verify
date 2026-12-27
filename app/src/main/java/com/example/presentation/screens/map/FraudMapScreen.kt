@@ -32,7 +32,11 @@ import com.example.presentation.components.BottomShieldNavigation
 import com.example.presentation.components.GlowingAppBackground
 import com.example.presentation.components.LimeWaveHeroCard
 import com.example.presentation.components.LocationPermissionStatus
+import com.example.presentation.components.MapLayerStyle
+import com.example.presentation.components.MapPinData
+import com.example.presentation.components.MapPinSeverity
 import com.example.presentation.components.PermissionNotice
+import com.example.presentation.components.TomTomMapView
 import com.example.presentation.components.TopShieldBar
 import com.example.presentation.components.getCurrentLatLng
 import com.example.presentation.components.hasLocationPermission
@@ -127,16 +131,93 @@ fun FraudMapScreen(
         }
     }
 
-    val infiniteTransition = rememberInfiniteTransition(label = "radar_sweep")
-    val sweepAngle by infiniteTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(4000, easing = LinearEasing),
-            repeatMode = RepeatMode.Restart
-        ),
-        label = "sweep"
-    )
+    var mapCenter by remember { mutableStateOf(9.0249 to 38.7469) } // Addis Ababa city center
+    var cameraRequestId by remember { mutableIntStateOf(0) }
+    var zoomRequestId by remember { mutableIntStateOf(0) }
+    var zoomDelta by remember { mutableDoubleStateOf(0.0) }
+    var layerStyle by remember(colors.isDark) {
+        mutableStateOf(if (colors.isDark) MapLayerStyle.DARK else MapLayerStyle.STANDARD)
+    }
+
+    val mapPins = remember(filteredHotspots, hotspots, searchQuery, selectedFilter, isAm) {
+        if (filteredHotspots.isNotEmpty()) {
+            filteredHotspots.map { h ->
+                val severity = when (h.risk) {
+                    RiskLevel.HIGH -> MapPinSeverity.HIGH
+                    RiskLevel.MEDIUM -> MapPinSeverity.MEDIUM
+                    RiskLevel.LOW -> MapPinSeverity.LOW
+                }
+                val riskTag = when (h.risk) {
+                    RiskLevel.HIGH -> if (isAm) "ከፍተኛ" else "High"
+                    RiskLevel.MEDIUM -> if (isAm) "መጠነኛ" else "Med"
+                    RiskLevel.LOW -> if (isAm) "ዝቅተኛ" else "Safe"
+                }
+                val shortName = h.subCity.substringBefore(" ").ifBlank {
+                    (if (isAm) h.nameAm else h.nameEn).substringBefore(" ")
+                }
+                MapPinData(
+                    id = h.id,
+                    label = if (isAm) h.nameAm else h.nameEn,
+                    shortBadge = "$shortName • $riskTag",
+                    lat = h.lat,
+                    lng = h.lng,
+                    severity = severity,
+                    radiusMeters = when (h.risk) {
+                        RiskLevel.HIGH -> 520.0
+                        RiskLevel.MEDIUM -> 400.0
+                        RiskLevel.LOW -> 320.0
+                    }
+                )
+            }
+        } else if (hotspots.isEmpty() && searchQuery.isBlank() && selectedFilter == "All Notes") {
+            // Keep Addis Ababa neighborhood landmarks visible until community reports load.
+            listOf(
+                MapPinData(
+                    id = "ref_merkato",
+                    label = if (isAm) "መርካቶ" else "Merkato",
+                    shortBadge = if (isAm) "መርካቶ" else "Merkato",
+                    lat = 9.0309,
+                    lng = 38.7380,
+                    severity = MapPinSeverity.HIGH,
+                    radiusMeters = 520.0
+                ),
+                MapPinData(
+                    id = "ref_piassa",
+                    label = if (isAm) "ፒያሳ" else "Piassa",
+                    shortBadge = if (isAm) "ፒያሳ" else "Piassa",
+                    lat = 9.0345,
+                    lng = 38.7528,
+                    severity = MapPinSeverity.LOW,
+                    radiusMeters = 360.0
+                ),
+                MapPinData(
+                    id = "ref_bole",
+                    label = if (isAm) "ቦሌ" else "Bole",
+                    shortBadge = if (isAm) "ቦሌ" else "Bole",
+                    lat = 8.9977,
+                    lng = 38.7866,
+                    severity = MapPinSeverity.MEDIUM,
+                    radiusMeters = 420.0
+                )
+            )
+        } else {
+            emptyList()
+        }
+    }
+
+    LaunchedEffect(myLocation) {
+        myLocation?.let { loc ->
+            mapCenter = loc
+            cameraRequestId += 1
+        }
+    }
+
+    LaunchedEffect(selectedHotspot) {
+        selectedHotspot?.let { spot ->
+            mapCenter = spot.lat to spot.lng
+            cameraRequestId += 1
+        }
+    }
 
     GlowingAppBackground {
         Scaffold(
@@ -295,121 +376,66 @@ fun FraudMapScreen(
                 }
             }
 
-            // Interactive Vector GIS Radar Map
+            // Real Interactive OpenStreetMap Fraud Map
             item {
                 val mapBg = if (colors.isDark) Color(0xFF141812) else Color(0xFFE8EEF5)
-                val gridColor = if (colors.isDark) Color(0xFF232A1F) else Color(0xFFD4DFEB)
-                val roadColor = if (colors.isDark) Color(0xFF3E4420) else Color(0xFFF9D67A)
-                val radarColor = if (colors.isDark) BrandLime else GenuineGreen
 
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp)
-                        .height(300.dp)
+                        .height(340.dp)
                         .clip(RoundedCornerShape(22.dp))
                         .background(mapBg)
                         .testTag("gis_radar_canvas")
                 ) {
-                    Canvas(modifier = Modifier.fillMaxSize()) {
-                        val cx = size.width / 2
-                        val cy = size.height / 2
+                    TomTomMapView(
+                        centerLat = mapCenter.first,
+                        centerLng = mapCenter.second,
+                        pins = mapPins,
+                        selectedPinId = selectedHotspot?.id,
+                        userLocation = myLocation,
+                        layerStyle = layerStyle,
+                        cameraRequestId = cameraRequestId,
+                        zoomRequestId = zoomRequestId,
+                        zoomDelta = zoomDelta,
+                        isAmharic = isAm,
+                        onPinClick = { pinId ->
+                            val match = hotspots.find { it.id == pinId }
+                            if (match != null) {
+                                selectedHotspot = match
+                            } else {
+                                val ref = mapPins.find { it.id == pinId }
+                                if (ref != null) {
+                                    mapCenter = ref.lat to ref.lng
+                                    cameraRequestId += 1
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
 
-                        for (i in 0..10) {
-                            val y = i * (size.height / 10)
-                            drawLine(gridColor, Offset(0f, y), Offset(size.width, y), 1.5.dp.toPx())
-                        }
-                        for (i in 0..10) {
-                            val x = i * (size.width / 10)
-                            drawLine(gridColor, Offset(x, 0f), Offset(x, size.height), 1.5.dp.toPx())
-                        }
-
-                        drawLine(roadColor, Offset(0f, cy * 0.8f), Offset(size.width, cy * 1.2f), 4.dp.toPx())
-                        drawLine(roadColor, Offset(cx * 0.7f, 0f), Offset(cx * 1.1f, size.height), 3.5.dp.toPx())
-
-                        drawCircle(radarColor.copy(alpha = 0.22f), radius = 110.dp.toPx(), center = Offset(cx, cy), style = Stroke(1.dp.toPx()))
-                        drawCircle(radarColor.copy(alpha = 0.14f), radius = 60.dp.toPx(), center = Offset(cx, cy), style = Stroke(1.dp.toPx()))
-
-                        val rad = Math.toRadians(sweepAngle.toDouble())
-                        val endX = cx + (110.dp.toPx() * Math.cos(rad)).toFloat()
-                        val endY = cy + (110.dp.toPx() * Math.sin(rad)).toFloat()
-                        drawLine(radarColor.copy(alpha = 0.5f), Offset(cx, cy), Offset(endX, endY), 2.dp.toPx())
-
-                        // Merkato High Risk Halo
-                        drawCircle(SuspectRedBright.copy(alpha = 0.25f), radius = 38.dp.toPx(), center = Offset(cx * 0.65f, cy * 0.75f))
-                        drawCircle(SuspectRedBright, radius = 5.dp.toPx(), center = Offset(cx * 0.65f, cy * 0.75f))
-
-                        // Bole Medium Risk Halo
-                        drawCircle(Color(0xFFF5B749).copy(alpha = 0.28f), radius = 28.dp.toPx(), center = Offset(cx * 1.45f, cy * 1.15f))
-                        drawCircle(Color(0xFFF5B749), radius = 5.dp.toPx(), center = Offset(cx * 1.45f, cy * 1.15f))
-
-                        // Piassa Safe Zone Halo
-                        drawCircle(GenuineGreenBright.copy(alpha = 0.25f), radius = 24.dp.toPx(), center = Offset(cx * 1.1f, cy * 0.45f))
-                        drawCircle(GenuineGreenBright, radius = 5.dp.toPx(), center = Offset(cx * 1.1f, cy * 0.45f))
-                    }
-
-                    // Piassa Pin
+                    // Subtle live map attribution pill (OSM license compliance)
                     Surface(
-                        color = GenuineGreen,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .padding(top = 24.dp, start = 20.dp)
-                            .clickable { selectedHotspot = hotspots.find { it.id == "hz_piassa" } }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Check, contentDescription = null, tint = BrandWhite, modifier = Modifier.size(12.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Piassa • Safe", color = BrandWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    // Merkato Pin
-                    Surface(
-                        color = SuspectRedBright,
-                        shape = RoundedCornerShape(12.dp),
-                        modifier = Modifier
-                            .align(Alignment.CenterStart)
-                            .padding(start = 16.dp, bottom = 36.dp)
-                            .clickable { selectedHotspot = hotspots.find { it.id == "hz_merkato" } }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.Warning, contentDescription = null, tint = BrandWhite, modifier = Modifier.size(12.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Merkato • High", color = BrandWhite, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
-                    }
-
-                    // Bole Pin
-                    Surface(
-                        color = BrandLime,
-                        shape = RoundedCornerShape(12.dp),
+                        shape = RoundedCornerShape(8.dp),
+                        color = Color(0xB80F172A),
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(end = 16.dp, bottom = 68.dp)
-                            .clickable { selectedHotspot = hotspots.find { it.id == "hz_bole" } }
+                            .padding(10.dp)
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(Icons.Default.WarningAmber, contentDescription = null, tint = BrandInk, modifier = Modifier.size(12.dp))
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text("Bole • Medium", color = BrandInk, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        }
+                        Text(
+                            text = "© OpenStreetMap",
+                            color = Color.White.copy(alpha = 0.85f),
+                            fontSize = 9.sp,
+                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                        )
                     }
 
-                    // Floating Controls on Right Side
+                    // Floating Map Controls on Right Side
                     Column(
                         modifier = Modifier
                             .align(Alignment.TopEnd)
-                            .padding(12.dp),
+                            .padding(10.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         FloatingActionButton(
@@ -420,25 +446,92 @@ fun FraudMapScreen(
                             },
                             containerColor = BrandLime,
                             contentColor = BrandInk,
-                            modifier = Modifier.size(48.dp)
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("map_my_location_button")
                         ) {
-                            Icon(Icons.Default.MyLocation, contentDescription = "My Location", modifier = Modifier.size(20.dp))
+                            Icon(Icons.Default.MyLocation, contentDescription = if (isAm) "የእኔ ቦታ" else "My Location", modifier = Modifier.size(20.dp))
                         }
 
                         Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = colors.card,
+                            onClick = {
+                                layerStyle = when (layerStyle) {
+                                    MapLayerStyle.DARK -> MapLayerStyle.STANDARD
+                                    MapLayerStyle.STANDARD -> MapLayerStyle.SATELLITE
+                                    MapLayerStyle.SATELLITE -> MapLayerStyle.DARK
+                                }
+                            },
+                            shape = CircleShape,
+                            color = colors.card.copy(alpha = 0.94f),
+                            border = BorderStroke(1.dp, colors.border),
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("map_layer_toggle_button")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Layers,
+                                    contentDescription = if (isAm) "የካርታ ዓይነት" else "Switch map style",
+                                    tint = colors.textPrimary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = colors.card.copy(alpha = 0.94f),
                             border = BorderStroke(1.dp, colors.border)
                         ) {
-                            Column(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(5.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally
-                            ) {
-                                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(SuspectRedBright))
-                                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(BrandLime))
-                                Box(modifier = Modifier.size(9.dp).clip(CircleShape).background(GenuineGreenBright))
+                            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                IconButton(
+                                    onClick = {
+                                        zoomDelta = 1.0
+                                        zoomRequestId += 1
+                                    },
+                                    modifier = Modifier.testTag("map_zoom_in_button")
+                                ) {
+                                    Icon(Icons.Default.Add, contentDescription = if (isAm) "አጉላ" else "Zoom in", tint = colors.textPrimary)
+                                }
+                                HorizontalDivider(
+                                    color = colors.border,
+                                    modifier = Modifier.width(28.dp)
+                                )
+                                IconButton(
+                                    onClick = {
+                                        zoomDelta = -1.0
+                                        zoomRequestId += 1
+                                    },
+                                    modifier = Modifier.testTag("map_zoom_out_button")
+                                ) {
+                                    Icon(Icons.Default.Remove, contentDescription = if (isAm) "አሳንስ" else "Zoom out", tint = colors.textPrimary)
+                                }
                             }
+                        }
+                    }
+
+                    // Compact risk legend top-left
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = Color(0xCC0F172A),
+                        modifier = Modifier
+                            .align(Alignment.TopStart)
+                            .padding(10.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(SuspectRedBright))
+                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFFF59E0B)))
+                            Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(GenuineGreenBright))
+                            Text(
+                                text = if (isAm) "አዲስ አበባ" else "Addis Ababa",
+                                color = Color.White,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold
+                            )
                         }
                     }
 
@@ -449,7 +542,7 @@ fun FraudMapScreen(
                         shape = RoundedCornerShape(24.dp),
                         modifier = Modifier
                             .align(Alignment.BottomStart)
-                            .padding(14.dp)
+                            .padding(12.dp)
                             .height(48.dp)
                             .testTag("map_report_incident_fab")
                     ) {

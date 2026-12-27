@@ -213,6 +213,8 @@ fun PaymentCheckScreen(
     var pastedInput by remember { mutableStateOf("") }
     var selectedProvider by remember { mutableStateOf<PaymentProvider?>(null) }
     var transactionNumber by remember { mutableStateOf("") }
+    var receiverAccountSuffix by remember { mutableStateOf("") }
+    var showAccountSuffixField by remember { mutableStateOf(false) }
     var expectedAmountText by remember { mutableStateOf("") }
     var expectedReceiverText by remember { mutableStateOf("") }
     var showExpectedDetails by remember { mutableStateOf(false) }
@@ -229,20 +231,94 @@ fun PaymentCheckScreen(
         history = withContext(Dispatchers.IO) { store.load().take(10) }
     }
 
-    fun applyReadResult(read: ReceiptReadResult) {
+    fun runProviderCheck(
+        provider: PaymentProvider,
+        rawTx: String,
+        claimsSnapshot: ReceiptClaims?,
+        rawSuffix: String,
+        hasUnofficial: Boolean
+    ) {
+        val cleanTx = rawTx.trim()
+        if (cleanTx.isEmpty()) return
+        val expectedAmount = expectedAmountText.trim()
+            .takeIf { it.isNotEmpty() }
+            ?.let(::normalizeAmountString)
+        val expectedReceiver = expectedReceiverText.trim().ifEmpty { null }
+        val accountSuffix = rawSuffix.filter(Char::isDigit).takeIf { it.isNotEmpty() }
+
+        isChecking = true
+        readError = null
+        scope.launch {
+            try {
+                val result = withContext(Dispatchers.IO) {
+                    checkPayment(
+                        provider = provider,
+                        transactionNumber = cleanTx,
+                        claims = claimsSnapshot,
+                        expectedAmount = expectedAmount,
+                        expectedReceiver = expectedReceiver,
+                        history = store,
+                        isAm = isAm,
+                        unofficialLinkWarning = hasUnofficial,
+                        receiverAccountSuffix = accountSuffix
+                    )
+                }
+                checkResult = result
+                history = withContext(Dispatchers.IO) { store.load().take(10) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                checkResult = PaymentCheckResult(
+                    verdict = PaymentVerdict.UNABLE_TO_CHECK,
+                    provider = provider,
+                    transactionNumber = cleanTx,
+                    providerReceipt = null,
+                    mismatches = emptyList(),
+                    warnings = if (hasUnofficial) listOf(unofficialWebsiteWarning(isAm)) else emptyList(),
+                    message = if (isAm) {
+                        "ማረጋገጥ አልተቻለም። የኢንተርኔት ግንኙነትዎን ያረጋግጡና እንደገና ይሞክሩ።"
+                    } else {
+                        "Could not check right now. Check your connection and try again."
+                    }
+                )
+            } finally {
+                isChecking = false
+            }
+        }
+    }
+
+    fun applyReadResult(read: ReceiptReadResult, autoCheck: Boolean = true) {
         extractedClaims = read.claims
         unofficialUrls = read.unofficialUrls
+        showAccountSuffixField = false
+
+        val nextProvider = read.detectedProvider ?: selectedProvider
         if (read.detectedProvider != null) {
             selectedProvider = read.detectedProvider
         }
-        if (!read.claims.transactionNumber.isNullOrBlank()) {
-            transactionNumber = read.claims.transactionNumber
+        val nextTx = read.claims.transactionNumber?.takeIf { it.isNotBlank() } ?: ""
+        val nextSuffix = read.claims.receiverAccountSuffix.orEmpty()
+        receiverAccountSuffix = nextSuffix
+
+        if (nextTx.isNotEmpty()) {
+            transactionNumber = nextTx
         } else if (read.unofficialUrls.isEmpty()) {
             readError = if (isAm) {
                 "የግብይት ቁጥሩ አልተገኘም። እባክዎ ከታች በእጅ ያስገቡ።"
             } else {
                 "Transaction number could not be found. Enter it below."
             }
+        }
+
+        // Automatically look up the receipt as soon as scanning finishes so the user gets an immediate answer.
+        if (autoCheck && nextProvider != null && nextTx.isNotEmpty()) {
+            runProviderCheck(
+                provider = nextProvider,
+                rawTx = nextTx,
+                claimsSnapshot = read.claims,
+                rawSuffix = nextSuffix,
+                hasUnofficial = read.unofficialUrls.isNotEmpty()
+            )
         }
     }
 
@@ -293,53 +369,13 @@ fun PaymentCheckScreen(
                 isChecking = isChecking,
                 onCheckClick = {
                     val provider = selectedProvider ?: return@VerifyBottomDock
-                    val cleanTx = transactionNumber.trim()
-                    if (cleanTx.isEmpty()) return@VerifyBottomDock
-                    val expectedAmount = expectedAmountText.trim()
-                        .takeIf { it.isNotEmpty() }
-                        ?.let(::normalizeAmountString)
-                    val expectedReceiver = expectedReceiverText.trim().ifEmpty { null }
-                    val claimsSnapshot = extractedClaims
-                    val hasUnofficial = unofficialUrls.isNotEmpty()
-
-                    isChecking = true
-                    readError = null
-                    scope.launch {
-                        try {
-                            val result = withContext(Dispatchers.IO) {
-                                checkPayment(
-                                    provider = provider,
-                                    transactionNumber = cleanTx,
-                                    claims = claimsSnapshot,
-                                    expectedAmount = expectedAmount,
-                                    expectedReceiver = expectedReceiver,
-                                    history = store,
-                                    isAm = isAm,
-                                    unofficialLinkWarning = hasUnofficial
-                                )
-                            }
-                            checkResult = result
-                            history = withContext(Dispatchers.IO) { store.load().take(10) }
-                        } catch (e: CancellationException) {
-                            throw e
-                        } catch (_: Exception) {
-                            checkResult = PaymentCheckResult(
-                                verdict = PaymentVerdict.UNABLE_TO_CHECK,
-                                provider = provider,
-                                transactionNumber = cleanTx,
-                                providerReceipt = null,
-                                mismatches = emptyList(),
-                                warnings = if (hasUnofficial) listOf(unofficialWebsiteWarning(isAm)) else emptyList(),
-                                message = if (isAm) {
-                                    "ማረጋገጥ አልተቻለም። የኢንተርኔት ግንኙነትዎን ያረጋግጡና እንደገና ይሞክሩ።"
-                                } else {
-                                    "Could not check right now. Check your connection and try again."
-                                }
-                            )
-                        } finally {
-                            isChecking = false
-                        }
-                    }
+                    runProviderCheck(
+                        provider = provider,
+                        rawTx = transactionNumber,
+                        claimsSnapshot = extractedClaims,
+                        rawSuffix = receiverAccountSuffix,
+                        hasUnofficial = unofficialUrls.isNotEmpty()
+                    )
                 }
             )
         }
@@ -415,7 +451,10 @@ fun PaymentCheckScreen(
                                     } else if (raw.trim().all(Char::isLetterOrDigit) && raw.trim().length <= 40) {
                                         transactionNumber = raw.trim().uppercase(Locale.ROOT)
                                     }
-                                    if (parsed.claims.amount != null) {
+                                    if (!parsed.claims.receiverAccountSuffix.isNullOrBlank()) {
+                                        receiverAccountSuffix = parsed.claims.receiverAccountSuffix
+                                    }
+                                    if (parsed.claims.amount != null || !parsed.claims.receiverAccountSuffix.isNullOrBlank()) {
                                         extractedClaims = parsed.claims
                                     }
                                 }
@@ -448,7 +487,10 @@ fun PaymentCheckScreen(
                     PerforatedReceiptStub(
                         isAm = isAm,
                         palette = palette,
+                        selectedProvider = selectedProvider,
                         transactionNumber = transactionNumber,
+                        receiverAccountSuffix = receiverAccountSuffix,
+                        showAccountSuffixField = showAccountSuffixField,
                         expectedAmountText = expectedAmountText,
                         expectedReceiverText = expectedReceiverText,
                         extractedClaims = extractedClaims,
@@ -456,6 +498,10 @@ fun PaymentCheckScreen(
                         onToggleExpectedDetails = { showExpectedDetails = !showExpectedDetails },
                         onTransactionNumberChange = {
                             transactionNumber = it.filter(Char::isLetterOrDigit).take(40).uppercase(Locale.ROOT)
+                            checkResult = null
+                        },
+                        onReceiverAccountSuffixChange = {
+                            receiverAccountSuffix = it.filter(Char::isDigit).take(8)
                             checkResult = null
                         },
                         onExpectedAmountChange = { expectedAmountText = it },
@@ -471,10 +517,16 @@ fun PaymentCheckScreen(
                         exit = fadeOut() + shrinkVertically()
                     ) {
                         checkResult?.let { result ->
+                            val missingCbeSuffix = result.verdict == PaymentVerdict.UNABLE_TO_CHECK &&
+                                result.provider == PaymentProvider.CBE &&
+                                (result.message.contains("last 8 digits", ignoreCase = true) ||
+                                    result.message.contains("8 አሃዞች"))
                             VerdictStampTicket(
                                 result = result,
                                 isAm = isAm,
                                 palette = palette,
+                                showSuffixAction = missingCbeSuffix && !showAccountSuffixField,
+                                onEnterSuffixClick = { showAccountSuffixField = true },
                                 modifier = Modifier.padding(horizontal = 16.dp)
                             )
                         }
@@ -1477,18 +1529,26 @@ private fun ProviderTile(
 private fun PerforatedReceiptStub(
     isAm: Boolean,
     palette: ReceiptInspectorPalette,
+    selectedProvider: PaymentProvider?,
     transactionNumber: String,
+    receiverAccountSuffix: String,
+    showAccountSuffixField: Boolean,
     expectedAmountText: String,
     expectedReceiverText: String,
     extractedClaims: ReceiptClaims?,
     showExpectedDetails: Boolean,
     onToggleExpectedDetails: () -> Unit,
     onTransactionNumberChange: (String) -> Unit,
+    onReceiverAccountSuffixChange: (String) -> Unit,
     onExpectedAmountChange: (String) -> Unit,
     onExpectedReceiverChange: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = ETBTheme.colors
+    val needsCbeAccountSuffix = showAccountSuffixField &&
+        selectedProvider == PaymentProvider.CBE &&
+        transactionNumber.startsWith("FT", ignoreCase = true) &&
+        transactionNumber.length in 2..17
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = palette.ticketBg,
@@ -1541,7 +1601,58 @@ private fun PerforatedReceiptStub(
                         .testTag("transaction_number_input")
                 )
 
-                if (extractedClaims?.amount != null || !extractedClaims?.receiverText.isNullOrBlank()) {
+                AnimatedVisibility(visible = needsCbeAccountSuffix) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(
+                            text = if (isAm) {
+                                "የተቀባይ ሂሳብ የመጨረሻ 8 አሃዞች (ለ CBE FT ቁጥር)"
+                            } else {
+                                "Receiver account last 8 digits (for CBE FT)"
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = palette.cbeAccent
+                        )
+                        OutlinedTextField(
+                            value = receiverAccountSuffix,
+                            onValueChange = onReceiverAccountSuffixChange,
+                            placeholder = {
+                                Text(
+                                    text = if (isAm) "ለምሳሌ 12345678" else "e.g. 12345678",
+                                    fontFamily = FontFamily.Monospace
+                                )
+                            },
+                            textStyle = MaterialTheme.typography.bodyLarge.copy(
+                                fontFamily = FontFamily.Monospace,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 1.sp
+                            ),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                            singleLine = true,
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = palette.cbeAccent,
+                                unfocusedBorderColor = palette.cbeAccent.copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("cbe_account_suffix_input")
+                        )
+                        Text(
+                            text = if (isAm) {
+                                "የድሮ CBE FT ደረሰኞችን በ apps.cbe.com.et ለማረጋገጥ ያስፈልጋል።"
+                            } else {
+                                "Legacy CBE FT receipts need the receiver's last 8 digits to fetch the official PDF slip."
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.textSecondary
+                        )
+                    }
+                }
+
+                if (
+                    extractedClaims?.amount != null ||
+                    !extractedClaims?.receiverText.isNullOrBlank() ||
+                    !extractedClaims?.receiverAccountSuffix.isNullOrBlank()
+                ) {
                     val readParts = buildList {
                         extractedClaims.amount?.let {
                             add(
@@ -1551,6 +1662,12 @@ private fun PerforatedReceiptStub(
                         }
                         extractedClaims.receiverText?.takeIf { it.isNotBlank() }?.let {
                             add(if (isAm) "ተቀባይ: $it" else "To: $it")
+                        }
+                        extractedClaims.receiverAccountSuffix?.takeIf { it.length == 8 }?.let { suffix ->
+                            add(
+                                if (isAm) "ሂሳብ: ••••${suffix.takeLast(4)}"
+                                else "Acct: ••••${suffix.takeLast(4)}"
+                            )
                         }
                     }
                     Surface(
@@ -1744,6 +1861,8 @@ private fun VerdictStampTicket(
     result: PaymentCheckResult,
     isAm: Boolean,
     palette: ReceiptInspectorPalette,
+    showSuffixAction: Boolean = false,
+    onEnterSuffixClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val colors = ETBTheme.colors
@@ -1874,6 +1993,28 @@ private fun VerdictStampTicket(
                             color = colors.amberFg
                         )
                     }
+                }
+            }
+
+            if (showSuffixAction) {
+                OutlinedButton(
+                    onClick = onEnterSuffixClick,
+                    border = BorderStroke(1.dp, style.foreground.copy(alpha = 0.5f)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = style.foreground),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("reveal_cbe_suffix_button")
+                ) {
+                    Text(
+                        text = if (isAm) {
+                            "የተቀባዩን የመጨረሻ 8 አሃዞች አስገባ"
+                        } else {
+                            "Enter receiver's last 8 digits"
+                        },
+                        fontWeight = FontWeight.SemiBold
+                    )
                 }
             }
         }

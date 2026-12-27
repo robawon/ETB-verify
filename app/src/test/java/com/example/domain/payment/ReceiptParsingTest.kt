@@ -66,4 +66,88 @@ class ReceiptParsingTest {
         val url = "https://transactioninfo.ethiotelecom.et/receipt?transactionno=DDQ18SQ4KF"
         assertEquals("DDQ18SQ4KF", extractTransactionNumberFromUrl(url))
     }
+
+    /**
+     * Verifies auto-extracting the receiver's last 8 account digits from CBE receipt text.
+     */
+    @Test
+    fun `auto extracts CBE receiver account suffix preferring receiver over sender`() {
+        val text = """
+            Commercial Bank of Ethiopia
+            Payer Account: 1000111122223
+            Receiver Account: 1000999988887
+            Reference No: FT26337LHS23
+            Transferred Amount: 24,254.00 ETB
+        """.trimIndent()
+        val parsed = parseReceiptText(text)
+        assertEquals(PaymentProvider.CBE, parsed.detectedProvider)
+        assertEquals("FT26337LHS23", parsed.claims.transactionNumber)
+        assertEquals("99988887", parsed.claims.receiverAccountSuffix)
+        assertEquals(
+            "https://apps.cbe.com.et:100/?id=FT26337LHS2399988887",
+            buildOfficialReceiptUrl(
+                provider = PaymentProvider.CBE,
+                transactionNumber = parsed.claims.transactionNumber!!,
+                receiverAccountSuffix = parsed.claims.receiverAccountSuffix
+            )
+        )
+    }
+
+    /**
+     * Verifies recognizing a schemeless official CBE legacy URL and pulling its combined FT + 8-digit ID.
+     */
+    @Test
+    fun `extracts combined CBE FT id from schemeless official link`() {
+        val text = "apps.cbe.com.et:100/?id=FT26337LHS2312345678"
+        val parsed = parseReceiptText(text)
+        assertEquals(PaymentProvider.CBE, parsed.detectedProvider)
+        assertEquals("FT26337LHS2312345678", parsed.claims.transactionNumber)
+        assertEquals("12345678", parsed.claims.receiverAccountSuffix)
+        assertEquals(
+            "https://apps.cbe.com.et:100/?id=FT26337LHS2312345678",
+            buildOfficialReceiptUrl(PaymentProvider.CBE, parsed.claims.transactionNumber!!)
+        )
+    }
+
+    /**
+     * Verifies masked accounts with fewer than 8 trailing digits do not return a bogus suffix.
+     */
+    @Test
+    fun `ignores heavily masked account numbers with fewer than 8 visible digits`() {
+        val text = """
+            Commercial Bank of Ethiopia
+            Receiver Account: 1****5678
+            Reference No: FT26337LHS23
+        """.trimIndent()
+        val parsed = parseReceiptText(text)
+        assertNull(parsed.claims.receiverAccountSuffix)
+    }
+
+    /**
+     * Verifies parsing realistic CBE Customer Receipt lines extracted from a legacy PDF slip.
+     */
+    @Test
+    fun `parses CBE receipt lines for amount, payer, receiver, and status`() {
+        val lines = listOf(
+            "Commercial Bank of Ethiopia",
+            "Customer Receipt",
+            "Payer",
+            "Abebe Bikila",
+            "Receiver",
+            "Tigist Tufa",
+            "Payment Date & Time",
+            "27/12/2026, 09:49:00 AM",
+            "Reference No",
+            "FT26337LHS23",
+            "Transferred Amount",
+            "24,254.00 ETB",
+            "Status",
+            "Completed"
+        )
+        val parsed = parseCbePage(lines, "FT26337LHS23")
+        assertEquals("Completed", parsed?.status)
+        assertEquals(0, BigDecimal("24254.00").compareTo(parsed?.amount))
+        assertEquals("Abebe Bikila", parsed?.sender)
+        assertEquals("Tigist Tufa", parsed?.receiver)
+    }
 }

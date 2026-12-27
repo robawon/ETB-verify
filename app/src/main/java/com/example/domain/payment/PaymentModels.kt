@@ -29,7 +29,8 @@ data class ReceiptClaims(
     val amount: BigDecimal? = null,
     val receiverText: String? = null,
     val senderText: String? = null,
-    val dateText: String? = null
+    val dateText: String? = null,
+    val receiverAccountSuffix: String? = null
 )
 
 /**

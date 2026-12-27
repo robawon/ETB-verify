@@ -4,11 +4,13 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.util.Log
 import com.example.domain.model.ClassificationResult
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import org.tensorflow.lite.Interpreter
 import java.io.FileInputStream
 import java.nio.ByteBuffer
@@ -37,6 +39,8 @@ class BanknoteClassifier(private val context: Context) {
 
     @Volatile
     private var isClosed = false
+
+    private val modelsLoadedDeferred = CompletableDeferred<Boolean>()
 
     private val mixedModelFileName = "Dense121_best_weights_mixed-III.tflite"
     private val newNoteModelFileName = "dense121.tflite"
@@ -67,7 +71,16 @@ class BanknoteClassifier(private val context: Context) {
             classLabels = loadLabelsFromAssets()
             mixedInterpreter = loadInterpreter(mixedModelFileName, "mixed/worn")
             newNoteInterpreter = loadInterpreter(newNoteModelFileName, "new-notes")
+            modelsLoadedDeferred.complete(isModelLoaded())
         }
+    }
+
+    /**
+     * Suspends briefly until the bundled DenseNet121 TFLite models finish loading on IO.
+     */
+    suspend fun awaitModelsLoaded(timeoutMs: Long = 10_000L): Boolean {
+        if (isModelLoaded()) return true
+        return withTimeoutOrNull(timeoutMs) { modelsLoadedDeferred.await() } ?: isModelLoaded()
     }
 
     /**
@@ -252,10 +265,15 @@ class BanknoteClassifier(private val context: Context) {
         }
         // Never guess Genuine if the two DenseNet121 models disagree on authenticity.
         if (primary.isGenuine != secondary.isGenuine) {
-            val denom = if (targetDenomination in listOf(100, 200)) targetDenomination else primary.denomination
             val suspect = if (!primary.isGenuine) primary else secondary
+            val denom = when {
+                targetDenomination in listOf(100, 200) -> targetDenomination
+                primary.denomination in listOf(100, 200) -> primary.denomination
+                secondary.denomination in listOf(100, 200) -> secondary.denomination
+                else -> 0
+            }
             return uncertainResult(
-                reason = "The two on-device models disagreed. Inspect the note carefully by hand or run Cloud AI screening.",
+                reason = "On-device models disagreed on this photo. Place the note flat in bright even light and scan again.",
                 denomination = denom,
                 confidence = suspect.confidence,
                 probabilities = suspect.allProbabilities
@@ -364,7 +382,7 @@ class BanknoteClassifier(private val context: Context) {
         if (maxProb < requiredConfidence || margin < MIN_MARGIN) {
             val pct = (maxProb * 100).toInt()
             return uncertainResult(
-                reason = "Only $pct% sure on-device. Try Cloud AI screening below or retake in brighter light.",
+                reason = "Only $pct% sure on-device. Hold the note flat in brighter, even light and scan again.",
                 denomination = if (targetDenomination in listOf(100, 200)) targetDenomination else denomination,
                 confidence = maxProb,
                 probabilities = probMap
@@ -441,6 +459,7 @@ class BanknoteClassifier(private val context: Context) {
     fun close() {
         synchronized(interpreterLock) {
             isClosed = true
+            modelsLoadedDeferred.complete(false)
             initScope.cancel()
             mixedInterpreter?.close()
             mixedInterpreter = null

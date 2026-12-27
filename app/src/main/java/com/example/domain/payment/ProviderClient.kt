@@ -4,12 +4,14 @@ import android.util.Log
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.math.BigDecimal
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.util.Locale
+import java.util.zip.Inflater
 
 private const val LOG_TAG = "PaymentCheck"
 private const val CONNECT_TIMEOUT_MS = 10_000
@@ -20,6 +22,10 @@ private const val USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
 private val VALID_TX_NUMBER_REGEX = Regex("^[A-Za-z0-9]{1,40}$")
+private val CBE_SHORT_FT_REGEX = Regex("(?i)^FT[A-Z0-9]{8,14}$")
+private val CBE_FULL_FT_WITH_SUFFIX_REGEX = Regex("(?i)^FT[A-Z0-9]{8,12}[0-9]{8}$")
+private val PDF_STREAM_REGEX = Regex("(?s)stream\\r?\\n(.*?)\\r?\\nendstream")
+private val PDF_LITERAL_STRING_REGEX = Regex("\\(([^()\\\\]*(?:\\\\.[^()\\\\]*)*)\\)")
 private val SCRIPT_STYLE_REGEX = Regex("(?is)<(script|style|noscript)[^>]*>.*?</\\1>")
 private val BLOCK_TAG_REGEX = Regex("(?i)</?(br|p|div|tr|td|th|li|h[1-6]|table|section|article|header|footer)[^>]*>")
 private val ANY_TAG_REGEX = Regex("(?s)<[^>]+>")
@@ -29,14 +35,13 @@ private val NUMERIC_AMOUNT_REGEX = Regex("([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]
 
 /**
  * Single source of truth for official receipt hosts and URL templates.
- * IMPORTANT: Confirm the exact CBE receipt URL host, path, and HTML format with a real CBE receipt.
  */
 object ProviderHosts {
     const val TELEBIRR_HOST = "transactioninfo.ethiotelecom.et"
     const val TELEBIRR_RECEIPT_URL_TEMPLATE = "https://transactioninfo.ethiotelecom.et/receipt/{id}"
 
-    // Confirm the exact CBE address and format with a real receipt before releasing.
     const val CBE_RECEIPT_URL_TEMPLATE = "https://mbreciept.cbe.com.et/{id}"
+    const val CBE_LEGACY_FT_URL_TEMPLATE = "https://apps.cbe.com.et:100/?id={id}"
     val ALLOWED_CBE_HOSTS: List<String> = listOf(
         "mbreciept.cbe.com.et",
         "apps.cbe.com.et"
@@ -57,14 +62,30 @@ sealed interface FetchResult {
 /**
  * Builds and validates the official HTTPS receipt URL for the given provider and transaction number.
  */
-fun buildOfficialReceiptUrl(provider: PaymentProvider, transactionNumber: String): String? {
+fun buildOfficialReceiptUrl(
+    provider: PaymentProvider,
+    transactionNumber: String,
+    receiverAccountSuffix: String? = null
+): String? {
     val cleanId = transactionNumber.trim()
     if (!VALID_TX_NUMBER_REGEX.matches(cleanId)) return null
-    val template = when (provider) {
-        PaymentProvider.TELEBIRR -> ProviderHosts.TELEBIRR_RECEIPT_URL_TEMPLATE
-        PaymentProvider.CBE -> ProviderHosts.CBE_RECEIPT_URL_TEMPLATE
+    val suffixDigits = receiverAccountSuffix?.filter(Char::isDigit).orEmpty()
+    return when (provider) {
+        PaymentProvider.TELEBIRR -> ProviderHosts.TELEBIRR_RECEIPT_URL_TEMPLATE.replace("{id}", cleanId)
+        PaymentProvider.CBE -> {
+            val isLegacyFull = CBE_FULL_FT_WITH_SUFFIX_REGEX.matches(cleanId)
+            val isShortFt = CBE_SHORT_FT_REGEX.matches(cleanId)
+            when {
+                isShortFt && suffixDigits.length == 8 -> {
+                    ProviderHosts.CBE_LEGACY_FT_URL_TEMPLATE.replace("{id}", cleanId.uppercase(Locale.ROOT) + suffixDigits)
+                }
+                isLegacyFull -> {
+                    ProviderHosts.CBE_LEGACY_FT_URL_TEMPLATE.replace("{id}", cleanId.uppercase(Locale.ROOT))
+                }
+                else -> ProviderHosts.CBE_RECEIPT_URL_TEMPLATE.replace("{id}", cleanId)
+            }
+        }
     }
-    return template.replace("{id}", cleanId)
 }
 
 /**
@@ -85,11 +106,12 @@ fun isAllowedOfficialHost(rawUrl: String): Boolean {
 }
 
 /**
- * Fetches and parses an official receipt page from Telebirr or CBE with strict allow-list checks.
+ * Fetches and parses an official receipt page (HTML, JSON, or CBE PDF) with strict allow-list checks.
  */
 suspend fun fetchProviderReceipt(
     provider: PaymentProvider,
-    transactionNumber: String
+    transactionNumber: String,
+    receiverAccountSuffix: String? = null
 ): FetchResult = withContext(Dispatchers.IO) {
     val cleanId = transactionNumber.trim()
     if (!VALID_TX_NUMBER_REGEX.matches(cleanId)) {
@@ -98,7 +120,12 @@ suspend fun fetchProviderReceipt(
         )
     }
 
-    val initialUrl = buildOfficialReceiptUrl(provider, cleanId)
+    val cleanSuffix = receiverAccountSuffix?.filter(Char::isDigit).orEmpty()
+    val isShortCbeFtWithoutSuffix = provider == PaymentProvider.CBE &&
+        CBE_SHORT_FT_REGEX.matches(cleanId) &&
+        cleanSuffix.length != 8
+
+    val initialUrl = buildOfficialReceiptUrl(provider, cleanId, cleanSuffix)
         ?: return@withContext FetchResult.UnableToCheck("Could not build the official receipt URL.")
 
     var currentUrl = initialUrl
@@ -126,7 +153,7 @@ suspend fun fetchProviderReceipt(
                 connectTimeout = CONNECT_TIMEOUT_MS
                 readTimeout = READ_TIMEOUT_MS
                 setRequestProperty("User-Agent", USER_AGENT)
-                setRequestProperty("Accept", "text/html,application/xhtml+xml,text/plain;q=0.9,*/*;q=0.8")
+                setRequestProperty("Accept", "text/html,application/xhtml+xml,application/pdf,application/json,text/plain;q=0.9,*/*;q=0.8")
             }
 
             val code = connection.responseCode
@@ -163,12 +190,33 @@ suspend fun fetchProviderReceipt(
                 return@withContext FetchResult.UnableToCheck("Provider page returned HTTP $code.")
             }
 
-            val html = readLimitedBody(connection)
+            val rawBytes = readLimitedBytes(connection)
                 ?: return@withContext FetchResult.UnableToCheck("Provider response could not be read.")
+            val contentType = connection.contentType?.lowercase(Locale.ROOT).orEmpty()
+            val isPdf = contentType.contains("application/pdf") || startsWithPdfMagic(rawBytes)
+            val utf8Text = if (isPdf) "" else rawBytes.toString(Charsets.UTF_8)
+            val isJson = !isPdf && (contentType.contains("application/json") || utf8Text.trimStart().startsWith("{"))
 
-            val lines = htmlToPlainTextLines(html)
+            if (isJson) {
+                val jsonReceipt = parseJsonReceipt(utf8Text, cleanId)
+                if (BuildConfig.DEBUG) {
+                    Log.d(LOG_TAG, "JSON response Provider=${provider.name} url=$currentUrl bytes=${rawBytes.size} parsed=${jsonReceipt != null}")
+                }
+                if (jsonReceipt != null) {
+                    return@withContext FetchResult.Found(jsonReceipt)
+                }
+            }
+
+            val lines = if (isPdf) {
+                extractPdfTextLines(rawBytes)
+            } else {
+                htmlToPlainTextLines(utf8Text)
+            }
             if (BuildConfig.DEBUG) {
-                Log.d(LOG_TAG, "Provider=${provider.name} id=$cleanId lines=${lines.size}:\n${lines.take(80).joinToString("\n")}")
+                Log.d(
+                    LOG_TAG,
+                    "Provider=${provider.name} url=$currentUrl type='$contentType' pdf=$isPdf bytes=${rawBytes.size} lines=${lines.size}:\n${lines.take(80).joinToString("\n")}"
+                )
             }
 
             val joinedLower = lines.joinToString(" ").lowercase(Locale.ROOT)
@@ -181,14 +229,21 @@ suspend fun fetchProviderReceipt(
                 PaymentProvider.CBE -> parseCbePage(lines, cleanId)
             }
 
-            return@withContext if (receipt != null) {
-                FetchResult.Found(receipt)
-            } else {
-                FetchResult.UnableToCheck("The provider page could not be read")
+            return@withContext when {
+                receipt != null -> FetchResult.Found(receipt)
+                isShortCbeFtWithoutSuffix -> FetchResult.UnableToCheck(
+                    "CBE FT references need the last 8 digits of the receiving account (or scan the receipt QR code)."
+                )
+                else -> FetchResult.UnableToCheck("The provider page could not be read")
             }
         } catch (e: Exception) {
             if (BuildConfig.DEBUG) {
-                Log.w(LOG_TAG, "Failed to fetch receipt for ${provider.name} $cleanId", e)
+                Log.w(LOG_TAG, "Failed to fetch receipt for ${provider.name} $cleanId ($currentUrl)", e)
+            }
+            if (isShortCbeFtWithoutSuffix) {
+                return@withContext FetchResult.UnableToCheck(
+                    "CBE FT references need the last 8 digits of the receiving account (or scan the receipt QR code)."
+                )
             }
             return@withContext FetchResult.UnableToCheck(
                 "Could not reach the provider page. Check your internet connection and try again."
@@ -202,9 +257,9 @@ suspend fun fetchProviderReceipt(
 }
 
 /**
- * Reads up to MAX_RESPONSE_BYTES from an HTTP response stream so oversized pages cannot exhaust memory.
+ * Reads up to MAX_RESPONSE_BYTES of raw bytes from an HTTP response stream.
  */
-private fun readLimitedBody(connection: HttpURLConnection): String? {
+private fun readLimitedBytes(connection: HttpURLConnection): ByteArray? {
     val stream = connection.inputStream ?: return null
     return stream.use { input ->
         val output = ByteArrayOutputStream()
@@ -220,7 +275,143 @@ private fun readLimitedBody(connection: HttpURLConnection): String? {
             total += toWrite
             if (total >= MAX_RESPONSE_BYTES) break
         }
-        output.toString(Charsets.UTF_8.name())
+        output.toByteArray()
+    }
+}
+
+/**
+ * Checks whether raw response bytes begin with the standard PDF magic header (%PDF-).
+ */
+private fun startsWithPdfMagic(bytes: ByteArray): Boolean {
+    if (bytes.size < 5) return false
+    return bytes[0] == '%'.code.toByte() &&
+        bytes[1] == 'P'.code.toByte() &&
+        bytes[2] == 'D'.code.toByte() &&
+        bytes[3] == 'F'.code.toByte() &&
+        bytes[4] == '-'.code.toByte()
+}
+
+/**
+ * Extracts readable text lines from a CBE PDF receipt by inflating FlateDecode streams in pure Kotlin.
+ */
+fun extractPdfTextLines(pdfBytes: ByteArray): List<String> {
+    val rawLatin = String(pdfBytes, Charsets.ISO_8859_1)
+    val fragments = mutableListOf<String>()
+
+    for (match in PDF_STREAM_REGEX.findAll(rawLatin)) {
+        val streamBytes = match.groupValues[1].toByteArray(Charsets.ISO_8859_1)
+        val decoded = inflatePdfStream(streamBytes) ?: streamBytes
+        val content = String(decoded, Charsets.ISO_8859_1)
+        for (lit in PDF_LITERAL_STRING_REGEX.findAll(content)) {
+            val cleaned = unescapePdfString(lit.groupValues[1]).trim()
+            if (cleaned.isNotEmpty() && cleaned.any { it.isLetterOrDigit() }) {
+                fragments.add(cleaned)
+            }
+        }
+    }
+
+    if (fragments.isEmpty()) {
+        for (lit in PDF_LITERAL_STRING_REGEX.findAll(rawLatin)) {
+            val cleaned = unescapePdfString(lit.groupValues[1]).trim()
+            if (cleaned.length >= 2 && cleaned.any { it.isLetterOrDigit() }) {
+                fragments.add(cleaned)
+            }
+        }
+    }
+    return fragments
+}
+
+/**
+ * Attempts to zlib-inflate one PDF stream; returns null if the stream is not FlateDecode-compressed.
+ */
+private fun inflatePdfStream(streamBytes: ByteArray): ByteArray? {
+    val inflater = Inflater()
+    return try {
+        inflater.setInput(streamBytes)
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(4 * 1024)
+        var total = 0
+        while (!inflater.finished() && total < MAX_RESPONSE_BYTES) {
+            val count = inflater.inflate(buf)
+            if (count == 0) {
+                if (inflater.needsInput() || inflater.needsDictionary()) break
+            } else {
+                out.write(buf, 0, count)
+                total += count
+            }
+        }
+        out.toByteArray().takeIf { it.isNotEmpty() }
+    } catch (_: Exception) {
+        null
+    } finally {
+        inflater.end()
+    }
+}
+
+/**
+ * Unescapes standard backslash sequences inside a PDF literal text string.
+ */
+private fun unescapePdfString(raw: String): String {
+    val sb = StringBuilder(raw.length)
+    var i = 0
+    while (i < raw.length) {
+        val ch = raw[i]
+        if (ch == '\\' && i + 1 < raw.length) {
+            when (val next = raw[i + 1]) {
+                'n' -> { sb.append('\n'); i += 2 }
+                'r' -> { sb.append(' '); i += 2 }
+                't' -> { sb.append(' '); i += 2 }
+                '(', ')', '\\' -> { sb.append(next); i += 2 }
+                else -> { sb.append(next); i += 2 }
+            }
+        } else {
+            sb.append(ch)
+            i += 1
+        }
+    }
+    return sb.toString()
+}
+
+/**
+ * Parses a JSON receipt object when an official receipt endpoint returns structured JSON.
+ */
+fun parseJsonReceipt(jsonText: String, transactionNumber: String): ProviderReceipt? {
+    return try {
+        val root = JSONObject(jsonText.trim())
+        val obj = root.optJSONObject("data") ?: root.optJSONObject("receipt") ?: root
+        val amountRaw = listOf("amount", "transferredAmount", "settledAmount", "totalAmount", "debitAmount")
+            .firstNotNullOfOrNull { key ->
+                obj.opt(key)?.toString()?.takeIf { it.isNotBlank() && it != "null" }
+            }
+        val amount = amountRaw?.let(::parseAmountFromText)
+        val status = listOf("status", "transactionStatus", "paymentStatus", "state")
+            .firstNotNullOfOrNull { key ->
+                obj.optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
+            }
+            .orEmpty()
+        val sender = listOf("sender", "senderName", "payer", "payerName", "from")
+            .firstNotNullOfOrNull { key ->
+                obj.optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
+            }
+        val receiver = listOf("receiver", "receiverName", "beneficiary", "creditedParty", "creditedPartyName", "to")
+            .firstNotNullOfOrNull { key ->
+                obj.optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
+            }
+        val dateText = listOf("date", "paymentDate", "transactionDate", "timestamp")
+            .firstNotNullOfOrNull { key ->
+                obj.optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
+            }
+        if (amount == null && status.isBlank()) return null
+        ProviderReceipt(
+            transactionNumber = transactionNumber,
+            amount = amount,
+            status = status,
+            sender = sender,
+            receiver = receiver,
+            dateText = dateText
+        )
+    } catch (_: Exception) {
+        null
     }
 }
 

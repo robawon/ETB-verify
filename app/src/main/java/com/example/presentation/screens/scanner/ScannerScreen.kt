@@ -300,7 +300,8 @@ fun ScannerScreen(
     ) {
         isAnalyzing = true
         coroutineScope.launch(Dispatchers.IO) {
-            val localResult = if (classifier.isModelLoaded()) {
+            val modelsReady = classifier.isModelLoaded() || classifier.awaitModelsLoaded(10_000L)
+            val localResult = if (modelsReady) {
                 classifier.classifyBanknote(
                     bitmap = bitmap,
                     targetDenomination = targetDenom
@@ -317,8 +318,7 @@ fun ScannerScreen(
                     localResult.confidence < 0.92f
                 )
 
-            // If local analysis was uncertain/unavailable on a real photo and consent hasn't been answered yet,
-            // pause and ask once instead of dead-ending on "Scan Again".
+            // Only pause for Cloud AI consent if the on-device models could not load or gave an uncertain result.
             if (sampleSpecimen == null &&
                 !useCloudFallback &&
                 !cloudPrefs.hasAnsweredConsent() &&
@@ -339,12 +339,23 @@ fun ScannerScreen(
                         bitmap = bitmap,
                         targetDenomination = targetDenom
                     )
-                    if (localResult != null && cloudResult.isUncertain && !localResult.isUncertain) {
-                        localResult
-                    } else if (localResult != null && localResult.allProbabilities.isNotEmpty()) {
-                        cloudResult.copy(allProbabilities = localResult.allProbabilities)
-                    } else {
-                        cloudResult
+                    val cloudUnavailable = cloudResult.isUncertain && cloudResult.confidence == 0f
+                    when {
+                        // Never overwrite a real on-device result (even an uncertain one with denomination/tips)
+                        // with a Firebase App Check or network failure message.
+                        localResult != null && cloudUnavailable -> localResult
+                        localResult != null && cloudResult.isUncertain && !localResult.isUncertain -> localResult
+                        localResult != null && localResult.allProbabilities.isNotEmpty() -> {
+                            cloudResult.copy(
+                                denomination = if (cloudResult.denomination in listOf(100, 200)) {
+                                    cloudResult.denomination
+                                } else {
+                                    localResult.denomination
+                                },
+                                allProbabilities = localResult.allProbabilities
+                            )
+                        }
+                        else -> cloudResult
                     }
                 }
                 localResult != null -> localResult
@@ -357,9 +368,9 @@ fun ScannerScreen(
                     isUncertain = true,
                     analysisSource = "unavailable",
                     uncertainReason = if (isAm) {
-                        "የመሳሪያ AI ሞዴል የለም፣ እና የደመና AI ፍተሻ በቅንብሮች ውስጥ ጠፍቷል። እባክዎ በቅንብሮች ያብሩት ወይም በእጅ ያረጋግጡ።"
+                        "የመሳሪያ AI ሞዴል አልተጫነም። እባክዎ እንደገና ይሞክሩ ወይም ብሩን በእጅ ያረጋግጡ።"
                     } else {
-                        "On-device AI model is not bundled, and Cloud AI Screening is turned off in Settings. Turn it on in Settings or check the note by hand."
+                        "On-device AI model is still loading or unavailable. Try again in a moment or check the note by hand."
                     }
                 )
             }
@@ -420,12 +431,6 @@ fun ScannerScreen(
     }
 
     fun processBitmap(bitmap: Bitmap, targetDenom: Int, sampleSpecimen: SampleSpecimenItem? = null) {
-        if (sampleSpecimen == null && !classifier.isModelLoaded() && !cloudPrefs.hasAnsweredConsent()) {
-            pendingCloudBitmap = bitmap
-            pendingCloudDenom = targetDenom
-            showCloudConsentDialog = true
-            return
-        }
         runScanAnalysis(
             bitmap = bitmap,
             targetDenom = targetDenom,
