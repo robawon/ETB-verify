@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.ScanRecordEntity
+import com.example.domain.export.exportScanHistoryCsv
 import com.example.presentation.components.GlowingAppBackground
 import com.example.presentation.components.StatusBadge
 import com.example.presentation.components.TopShieldBar
@@ -55,8 +56,7 @@ fun ScanHistoryScreen(
 
     val filteredScans = remember(scans, searchQuery, selectedFilter) {
         scans.filter { scan ->
-            val matchesQuery = scan.serialNumber.contains(searchQuery, ignoreCase = true) ||
-                scan.locationName.contains(searchQuery, ignoreCase = true) ||
+            val matchesQuery = scan.locationName.contains(searchQuery, ignoreCase = true) ||
                 scan.denomination.toString().contains(searchQuery)
             val matchesFilter = when (selectedFilter) {
                 "Genuine" -> scan.isGenuine
@@ -80,26 +80,14 @@ fun ScanHistoryScreen(
                     onBackClick = onBackClick,
                     actions = {
                         IconButton(
-                            onClick = {
-                                val summary = buildString {
-                                    appendLine("ETB Verify — Scan History")
-                                    appendLine("Total: ${scans.size}")
-                                    appendLine("Genuine: ${scans.count { it.isGenuine }}")
-                                    appendLine("Suspect: ${scans.count { !it.isGenuine }}")
-                                    scans.take(15).forEach {
-                                        appendLine("- ${it.denomination} ETB | ${if (it.isGenuine) "Genuine" else "Suspect"} | ${it.serialNumber.ifBlank { "No serial" }}")
-                                    }
-                                }
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_SUBJECT, "ETB Verify Scan History")
-                                    putExtra(Intent.EXTRA_TEXT, summary)
-                                }
-                                context.startActivity(Intent.createChooser(shareIntent, "Share Scan History"))
-                            },
+                            onClick = { exportScanHistoryCsv(context, scans, isAm) },
                             modifier = Modifier.testTag("export_audit_button")
                         ) {
-                            Icon(Icons.Outlined.Share, contentDescription = "Share history", tint = colors.textPrimary)
+                            Icon(
+                                Icons.Outlined.FileDownload,
+                                contentDescription = if (isAm) "ታሪክ ላክ" else "Export history",
+                                tint = colors.textPrimary
+                            )
                         }
                     }
                 )
@@ -118,7 +106,7 @@ fun ScanHistoryScreen(
                     placeholder = {
                         Text(
                             // [AM-REVIEW]
-                            text = if (isAm) "በቁጥር ወይም ቦታ ይፈልጉ..." else "Search by serial, note, or place",
+                            text = if (isAm) "በመጠን ወይም ቦታ ይፈልጉ..." else "Search by note or place",
                             color = colors.textSecondary
                         )
                     },
@@ -321,11 +309,6 @@ fun ScanHistoryScreen(
                             .border(1.dp, colors.border, AppRadius.mediumShape)
                     )
                 }
-                Text(
-                    text = "${if (isAm) "ተከታታይ ቁጥር" else "Serial"}: ${scan.serialNumber.ifBlank { if (isAm) "አልተገኘም" else "Not found" }}",
-                    style = MaterialTheme.typography.bodyMedium.tabular(),
-                    color = colors.textPrimary
-                )
                 Text(
                     text = "${if (isAm) "ሰዓት" else "Time"}: ${dateFormat.format(Date(scan.timestamp))}",
                     style = MaterialTheme.typography.bodyMedium.tabular(),

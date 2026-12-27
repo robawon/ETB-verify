@@ -61,7 +61,7 @@ fun IncidentReportScreen(
     val colors = ETBTheme.colors
 
     var denomination by remember { mutableIntStateOf(initialDenom) }
-    var serialNumber by remember { mutableStateOf(initialSerial) }
+    var serialNumber by remember { mutableStateOf("") }
     var subCity by remember { mutableStateOf("") }
     var notes by remember { mutableStateOf("") }
     var isAnonymous by remember { mutableStateOf(true) }
@@ -418,7 +418,7 @@ fun IncidentReportScreen(
                 item {
                     Text(
                         // [AM-REVIEW]
-                        text = if (isAm) "ተከታታይ ቁጥር" else "Serial Number",
+                        text = if (isAm) "ተከታታይ ቁጥር (አማራጭ)" else "Serial Number (optional)",
                         fontSize = 13.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = colors.textPrimary

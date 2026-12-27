@@ -29,8 +29,7 @@ data class ReceiptClaims(
     val amount: BigDecimal? = null,
     val receiverText: String? = null,
     val senderText: String? = null,
-    val dateText: String? = null,
-    val receiverAccountSuffix: String? = null
+    val dateText: String? = null
 )
 
 /**
@@ -66,7 +65,8 @@ data class ReceiptReadResult(
     val qrValues: List<String>,
     val detectedProvider: PaymentProvider?,
     val claims: ReceiptClaims,
-    val unofficialUrls: List<String> = emptyList()
+    val unofficialUrls: List<String> = emptyList(),
+    val officialReceiptUrl: String? = null
 )
 
 /**

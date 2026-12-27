@@ -17,10 +17,10 @@ import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.compose.rememberNavController
 import com.example.data.local.AppDatabase
+import com.example.data.local.PaymentCheckStore
 import com.example.data.local.PolicyProgressStore
 import com.example.data.repository.ScanRepository
 import com.example.domain.classifier.BanknoteClassifier
-import com.example.domain.ocr.BanknoteSerialOcr
 import com.example.presentation.localization.LocalAppLanguage
 import com.example.presentation.localization.LocalizationManager
 import com.example.presentation.navigation.AppNavHost
@@ -28,11 +28,13 @@ import com.example.presentation.viewmodel.CloudSyncViewModel
 import com.example.ui.theme.ETBVerifyTheme
 import com.example.ui.theme.LocalAppTheme
 import com.example.ui.theme.ThemeManager
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
     private lateinit var classifier: BanknoteClassifier
-    private lateinit var serialOcr: BanknoteSerialOcr
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -42,8 +44,10 @@ class MainActivity : ComponentActivity() {
         val database = AppDatabase.getInstance(applicationContext)
         val scanRepository = ScanRepository(database.scanDao(), database.incidentDao())
         val policyProgressStore = PolicyProgressStore(applicationContext)
+        CoroutineScope(Dispatchers.IO).launch {
+            PaymentCheckStore(applicationContext).pruneInvalidVerdicts()
+        }
         classifier = BanknoteClassifier(applicationContext)
-        serialOcr = BanknoteSerialOcr()
 
         setContent {
             val localizationManager = remember { LocalizationManager() }
@@ -82,7 +86,6 @@ class MainActivity : ComponentActivity() {
                             cloudViewModel = cloudViewModel,
                             policyProgressStore = policyProgressStore,
                             classifier = classifier,
-                            serialOcr = serialOcr,
                             onDeleteAccount = {
                                 cloudViewModel.deleteAccountCloudAndLocalData()
                             }
@@ -96,6 +99,5 @@ class MainActivity : ComponentActivity() {
     override fun onDestroy() {
         super.onDestroy()
         classifier.close()
-        serialOcr.close()
     }
 }

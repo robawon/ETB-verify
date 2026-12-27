@@ -114,7 +114,7 @@ fun buildReportPdf(context: Context, data: ReportData): File {
     val dateTimeFormatted = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date(data.timestamp))
 
     val denomStr = "${data.denomination} ETB"
-    val serialStr = data.serialNumber.ifBlank { "Not detected" }
+    val serialStr = data.serialNumber.trim()
     val locationStr = data.locationText.ifBlank { "N/A" }
     val reporterStr = if (data.isAnonymous) (if (data.isAmharic) "ማንነቱ ያልታወቀ" else "Anonymous") else (if (data.isAmharic) "የታወቀ" else "Not anonymous")
 
@@ -169,11 +169,13 @@ fun buildReportPdf(context: Context, data: ReportData): File {
             cy += 20f
         }
         drawRowInline(if (data.isAmharic) "የገንዘብ መጠን:" else "Denomination:", denomStr)
-        drawRowInline(if (data.isAmharic) "መለያ ቁጥር:" else "Serial Number:", serialStr)
+        if (serialStr.isNotEmpty()) {
+            drawRowInline(if (data.isAmharic) "መለያ ቁጥር:" else "Serial Number:", serialStr)
+        }
         drawRowInline(if (data.isAmharic) "ቦታ:" else "Location:", locationStr)
         drawRowInline(if (data.isAmharic) "አቅራቢ:" else "Reporter:", reporterStr)
         cy + 10f - y
-    }, 110f))
+    }, if (serialStr.isNotEmpty()) 110f else 90f))
 
     // Block: AI Screening Result Section
     if (data.aiVerdictCounterfeit != null) {

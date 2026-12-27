@@ -29,7 +29,10 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.BuildConfig
+import com.example.data.local.AppDatabase
 import com.example.data.local.CloudVisionPreferences
+import com.example.data.local.PaymentCheckStore
+import com.example.domain.export.exportAllHistoryCsv
 import com.example.domain.storage.ScanPhotoStorageStats
 import com.example.domain.storage.clearAllScanPhotos
 import com.example.domain.storage.getScanPhotosStats
@@ -38,6 +41,7 @@ import com.example.presentation.components.TopShieldBar
 import com.example.presentation.localization.LocalAppLanguage
 import com.example.ui.theme.*
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -79,6 +83,7 @@ fun SettingsScreen(
     var inlineError by remember { mutableStateOf<String?>(null) }
     val cloudVisionPrefs = remember(context) { CloudVisionPreferences(context) }
     var cloudVisionEnabled by remember { mutableStateOf(cloudVisionPrefs.isCloudVisionEnabled()) }
+    var isExportingHistory by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         photoStats = withContext(Dispatchers.IO) { getScanPhotosStats(context) }
@@ -402,6 +407,54 @@ fun SettingsScreen(
                                     }
                                 },
                                 testTag = "settings_clear_photos_row"
+                            )
+
+                            HorizontalDivider(color = colors.border, thickness = 1.dp)
+
+                            SettingsActionRow(
+                                icon = Icons.Outlined.FileDownload,
+                                title = if (isAm) "ታሪክ ወደ CSV ላክ" else "Export history (CSV)",
+                                subtitle = if (isAm) {
+                                    "ሁሉንም የብር እና የክፍያ ፍተሻዎች ወደ ፋይል ላክ"
+                                } else {
+                                    "Share banknote scans & verified payment checks as CSV"
+                                },
+                                trailing = {
+                                    if (isExportingHistory) {
+                                        CircularProgressIndicator(
+                                            modifier = Modifier.size(18.dp),
+                                            strokeWidth = 2.dp,
+                                            color = BrandLime
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = colors.textSecondary
+                                        )
+                                    }
+                                },
+                                onClick = {
+                                    if (isExportingHistory) return@SettingsActionRow
+                                    isExportingHistory = true
+                                    scope.launch {
+                                        try {
+                                            val scans = withContext(Dispatchers.IO) {
+                                                AppDatabase.getInstance(context.applicationContext)
+                                                    .scanDao()
+                                                    .getAllScans()
+                                                    .first()
+                                            }
+                                            val paymentRecords = withContext(Dispatchers.IO) {
+                                                PaymentCheckStore(context.applicationContext).loadRealResults()
+                                            }
+                                            exportAllHistoryCsv(context, scans, paymentRecords, isAm)
+                                        } finally {
+                                            isExportingHistory = false
+                                        }
+                                    }
+                                },
+                                testTag = "settings_export_history_row"
                             )
                         }
                     }

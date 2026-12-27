@@ -609,10 +609,6 @@ fun InspectionResultScreen(
                     value = if (isScanAgain) "—" else "${(result.confidence * 100).toInt()}%"
                 )
                 DetailInfoRow(
-                    label = if (isAm) "ተከታታይ ቁጥር" else "Serial number",
-                    value = result.serialNumber.ifBlank { if (isAm) "አልተገኘም" else "Not found" }
-                )
-                DetailInfoRow(
                     label = if (isAm) "ሰዓት" else "Time",
                     value = SimpleDateFormat("dd MMM yyyy, HH:mm", Locale.getDefault()).format(Date(result.timestamp))
                 )
@@ -727,27 +723,6 @@ fun InspectionResultScreen(
                 HorizontalDivider(color = colors.border)
 
                 OutlinedButton(
-                    onClick = {
-                        showDetailsSheet = false
-                        onCheckSerial(result.serialNumber)
-                    },
-                    border = BorderStroke(1.dp, colors.border),
-                    shape = RoundedCornerShape(14.dp),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(50.dp)
-                        .testTag("result_check_serial_button")
-                ) {
-                    Icon(Icons.Outlined.ManageSearch, contentDescription = null, tint = colors.textPrimary, modifier = Modifier.size(20.dp))
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text(
-                        text = if (isAm) "ተከታታይ ቁጥር አረጋግጥ" else "Check serial against alerts",
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary
-                    )
-                }
-
-                OutlinedButton(
                     onClick = { speaker.speak(spoken, isAm) },
                     border = BorderStroke(1.dp, colors.border),
                     shape = RoundedCornerShape(14.dp),
@@ -774,7 +749,7 @@ fun InspectionResultScreen(
                             try {
                                 val reportData = ReportData(
                                     denomination = result.denomination,
-                                    serialNumber = result.serialNumber,
+                                    serialNumber = "",
                                     locationText = result.locationName,
                                     notes = result.defects.joinToString("; "),
                                     isAnonymous = true,

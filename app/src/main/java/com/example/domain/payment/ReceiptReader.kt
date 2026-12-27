@@ -43,29 +43,28 @@ private val CBE_LABELED_TX_REGEX = Regex(
     "(?i)(?:transaction\\s*(?:number|no\\.?|id|ref)?|receipt\\s*(?:no\\.?|number)?|reference\\s*(?:no\\.?|number)?|ft\\s*(?:no\\.?|number)?)\\s*[:#\\-]?\\s*(FT[A-Z0-9]{6,22})\\b"
 )
 private val CBE_BARE_TX_REGEX = Regex("(?i)\\b(FT[A-Z0-9]{6,22})\\b")
-private val CBE_COMBINED_FT_SUFFIX_REGEX = Regex("(?i)^FT[A-Z0-9]{8,12}([0-9]{8})$")
-
-// Tunable account number regexes used to auto-read the receiver's last 8 digits on CBE receipts.
-private val RECEIVER_ACCOUNT_LABEL_REGEX = Regex(
-    "(?i)(?:credited\\s+account|receiver\\s*(?:account|acc\\.?)|beneficiary\\s*(?:account|acc\\.?)|recipient\\s*(?:account|acc\\.?)|to\\s*(?:account|acc\\.?))\\s*(?:no\\.?|number|#)?\\s*[:\\-]?\\s*([0-9*xX\\s\\-]{8,24})"
-)
-private val ANY_ACCOUNT_LABEL_REGEX = Regex(
-    "(?i)(?:account\\s*(?:no\\.?|number|#)?|acc\\.?\\s*(?:no\\.?)?)\\s*[:\\-]?\\s*([0-9*xX]{8,20})"
-)
-private val CBE_FULL_ACCOUNT_REGEX = Regex("\\b(1000[0-9]{8,10}|[0-9]{11,16})\\b")
+private val CBE_RECEIPT_ID_REGEX = Regex("^[A-Za-z0-9_-]{6,64}$")
 
 // Query parameter names checked when extracting a transaction ID from an official receipt URL.
 private val TX_QUERY_PARAM_KEYS = setOf("transactionno", "id", "ref", "reference")
 
-// Tunable amount regexes for ETB / Birr values.
-private val AMOUNT_SUFFIX_REGEX = Regex("(?i)\\b([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)\\s*(?:ETB|Birr|ብር)\\b")
+// Tunable amount regexes for ETB / Birr values (supports "-33,008.00 (ETB)").
+private val AMOUNT_SUFFIX_REGEX = Regex(
+    "(?i)(?:^|[\\s\\-−(])([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)\\s*\\(?\\s*(?:ETB|Birr|ብር)\\s*\\)?(?![A-Za-z])"
+)
 private val AMOUNT_PREFIX_REGEX = Regex("(?i)\\b(?:ETB|Birr|ብር)\\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)\\b")
 private val CLEAN_NUMBER_REGEX = Regex("^([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)$")
 
+// Tunable CBE Transaction Summary sentence regex (works across OCR line breaks).
+private val CBE_SUMMARY_REGEX = Regex(
+    "(?i)(?:ETB|Birr)\\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)\\s+has\\s+been\\s+debited\\s+from\\s+(.+?)\\s+for\\s+(.+?)\\s+on\\s+(.+?)\\s+with\\s+transaction\\s+id\\s*[:#\\-]?\\s*(FT[A-Z0-9]{6,22})"
+)
+private val CBE_ACCOUNT_TAG_REGEX = Regex("(?i)\\s+(?:ETB|ACC(?:OUNT)?)[\\-\\s]*\\d{3,}\\s*$")
+
 // Tunable receiver/sender/date labels for best-effort OCR extraction.
-private val RECEIVER_LABELS = listOf("credited party name", "credited party", "receiver name", "receiver", "beneficiary", "merchant", "to")
+private val RECEIVER_LABELS = listOf("transaction to", "credited party name", "credited party", "receiver name", "receiver", "beneficiary", "merchant", "to")
 private val SENDER_LABELS = listOf("payer name", "payer", "sender", "debited party", "from")
-private val DATE_LABELS = listOf("payment date", "transaction date", "date & time", "date and time", "date")
+private val DATE_LABELS = listOf("transaction time", "payment date", "transaction date", "date & time", "date and time", "date")
 
 /**
  * Checks whether a URL points to one of the allow-listed official Telebirr or CBE receipt hosts.
@@ -105,7 +104,7 @@ suspend fun readReceiptImage(context: Context, uri: Uri): ReceiptReadResult = wi
 }
 
 /**
- * Reads an in-memory receipt Bitmap on-device using ML Kit QR scanning and Latin text recognition.
+ * Reads an in-memory receipt Bitmap on-device using ML Kit QR scanning (with upscaled retry) and Latin OCR.
  * Does not recycle the caller's bitmap and never stores or uploads the image.
  */
 suspend fun readReceiptBitmap(
@@ -113,9 +112,36 @@ suspend fun readReceiptBitmap(
     rotationDegrees: Int = 0
 ): ReceiptReadResult = withContext(Dispatchers.IO) {
     val image = InputImage.fromBitmap(bitmap, rotationDegrees)
-    val qrValues = scanQrCodes(image)
+    var qrValues = scanQrCodes(image)
+    if (qrValues.isEmpty()) {
+        qrValues = retryQrWithUpscale(bitmap, rotationDegrees)
+    }
     val ocrText = recognizeLatinText(image)
     parseReceiptText(ocrText = ocrText, qrValues = qrValues)
+}
+
+/**
+ * Retries QR detection on an upscaled copy of the receipt bitmap to catch small or blurry QR codes.
+ */
+private suspend fun retryQrWithUpscale(source: Bitmap, rotationDegrees: Int): List<String> {
+    val longest = maxOf(source.width, source.height)
+    if (longest <= 0 || longest >= 2400) return emptyList()
+    val scale = minOf(2f, 2400f / longest.toFloat())
+    if (scale <= 1.15f) return emptyList()
+    val targetW = (source.width * scale).toInt().coerceAtLeast(1)
+    val targetH = (source.height * scale).toInt().coerceAtLeast(1)
+    val upscaled = try {
+        Bitmap.createScaledBitmap(source, targetW, targetH, true)
+    } catch (_: OutOfMemoryError) {
+        return emptyList()
+    }
+    return try {
+        scanQrCodes(InputImage.fromBitmap(upscaled, rotationDegrees))
+    } finally {
+        if (upscaled !== source && !upscaled.isRecycled) {
+            upscaled.recycle()
+        }
+    }
 }
 
 /**
@@ -135,6 +161,7 @@ fun parseReceiptText(
 
     val unofficialUrls = allUrls.filterNot(::looksLikeOfficialHost)
     val officialUrls = allUrls.filter(::looksLikeOfficialHost)
+    val preferredOfficialUrl = officialUrls.firstOrNull()
 
     val detectedProvider = detectProvider(ocrText, officialUrls)
     val txNumber = extractTransactionNumber(
@@ -142,15 +169,12 @@ fun parseReceiptText(
         qrValues = qrValues + schemelessUrls,
         providerHint = detectedProvider
     )
-    val amount = extractAmount(ocrText)
-    val receiverText = extractLineValueAfterLabels(ocrText, RECEIVER_LABELS)
-    val senderText = extractLineValueAfterLabels(ocrText, SENDER_LABELS)
-    val dateText = extractLineValueAfterLabels(ocrText, DATE_LABELS)
-    val receiverAccountSuffix = extractReceiverAccountSuffix(
-        ocrText = ocrText,
-        txNumber = txNumber,
-        providerHint = detectedProvider
-    )
+    val cbeSummary = parseCbeSummarySentence(ocrText)
+    val amount = cbeSummary?.amount ?: extractAmount(ocrText)
+    val receiverText = cbeSummary?.receiver ?: extractLineValueAfterLabels(ocrText, RECEIVER_LABELS)
+    val senderText = cbeSummary?.sender ?: extractLineValueAfterLabels(ocrText, SENDER_LABELS)
+    val dateText = cbeSummary?.dateText ?: extractLineValueAfterLabels(ocrText, DATE_LABELS)
+    val finalTx = txNumber ?: cbeSummary?.transactionNumber
 
     return ReceiptReadResult(
         ocrText = ocrText,
@@ -158,19 +182,20 @@ fun parseReceiptText(
         detectedProvider = detectedProvider,
         claims = ReceiptClaims(
             provider = detectedProvider,
-            transactionNumber = txNumber,
+            transactionNumber = finalTx,
             amount = amount,
             receiverText = receiverText,
             senderText = senderText,
-            dateText = dateText,
-            receiverAccountSuffix = receiverAccountSuffix
+            dateText = dateText
         ),
-        unofficialUrls = unofficialUrls
+        unofficialUrls = unofficialUrls,
+        officialReceiptUrl = preferredOfficialUrl
     )
 }
 
 /**
  * Detects whether the receipt text or official link belongs to Telebirr or CBE.
+ * Also recognizes the Telebirr app receipt layout when the brand name is omitted from the screenshot.
  */
 fun detectProvider(text: String, officialUrls: List<String> = emptyList()): PaymentProvider? {
     for (url in officialUrls) {
@@ -178,11 +203,55 @@ fun detectProvider(text: String, officialUrls: List<String> = emptyList()): Paym
         if (host == ProviderHosts.TELEBIRR_HOST.lowercase(Locale.ROOT)) return PaymentProvider.TELEBIRR
         if (ProviderHosts.ALLOWED_CBE_HOSTS.any { it.lowercase(Locale.ROOT) == host }) return PaymentProvider.CBE
     }
+    val lower = text.lowercase(Locale.ROOT)
+    val looksLikeTelebirrLayout = ("transaction time" in lower && ("transaction to" in lower || "transaction type" in lower)) ||
+        ("transaction number" in lower && "(etb)" in lower)
     return when {
         TELEBIRR_PROVIDER_REGEX.containsMatchIn(text) -> PaymentProvider.TELEBIRR
         CBE_PROVIDER_REGEX.containsMatchIn(text) -> PaymentProvider.CBE
+        "has been debited from" in lower && "ft" in lower -> PaymentProvider.CBE
+        looksLikeTelebirrLayout -> PaymentProvider.TELEBIRR
         else -> null
     }
+}
+
+/**
+ * Holds structured fields extracted from a CBE "Transaction Summary" paragraph.
+ */
+private data class CbeSummaryFields(
+    val amount: BigDecimal?,
+    val sender: String?,
+    val receiver: String?,
+    val dateText: String?,
+    val transactionNumber: String?
+)
+
+/**
+ * Extracts amount, sender, receiver, date, and FT reference from CBE's narrative summary text.
+ */
+private fun parseCbeSummarySentence(ocrText: String): CbeSummaryFields? {
+    val collapsed = ocrText.replace(Regex("\\s+"), " ").trim()
+    val match = CBE_SUMMARY_REGEX.find(collapsed) ?: return null
+    val amount = normalizeAmountString(match.groupValues[1])
+    val sender = cleanCbePartyName(match.groupValues[2])
+    val receiver = cleanCbePartyName(match.groupValues[3])
+    val dateText = match.groupValues[4].trim().ifEmpty { null }
+    val txId = match.groupValues[5].trim().uppercase(Locale.ROOT).ifEmpty { null }
+    return CbeSummaryFields(
+        amount = amount,
+        sender = sender,
+        receiver = receiver,
+        dateText = dateText,
+        transactionNumber = txId
+    )
+}
+
+/**
+ * Strips trailing masked account suffixes like "ETB-0376" from a CBE sender or receiver name.
+ */
+private fun cleanCbePartyName(raw: String): String? {
+    val cleaned = raw.trim().replace(CBE_ACCOUNT_TAG_REGEX, "").trim()
+    return cleaned.ifEmpty { null }
 }
 
 /**
@@ -228,60 +297,17 @@ fun extractTransactionNumber(
         findLikelyTelebirrToken(ocrText)?.let { return it }
     }
 
-    return null
-}
-
-/**
- * Extracts a receiver's last 8 account digits on-device from a combined CBE FT ID or OCR receipt text.
- */
-fun extractReceiverAccountSuffix(
-    ocrText: String,
-    txNumber: String? = null,
-    providerHint: PaymentProvider? = null
-): String? {
-    if (providerHint == PaymentProvider.TELEBIRR) return null
-
-    // (a) Combined FT + 8 digits already embedded in the transaction number.
-    if (!txNumber.isNullOrBlank()) {
-        CBE_COMBINED_FT_SUFFIX_REGEX.find(txNumber.trim())?.groupValues?.get(1)?.let { return it }
-    }
-
-    // (b) Explicitly labeled receiver / credited / beneficiary account line.
-    RECEIVER_ACCOUNT_LABEL_REGEX.find(ocrText)?.groupValues?.get(1)?.let { raw ->
-        extractTrailingEightDigits(raw)?.let { return it }
-    }
-
-    // (c) Any "Account" line with >= 8 visible trailing digits; prefer the last (receiver) account.
-    val labeledAccounts = ANY_ACCOUNT_LABEL_REGEX.findAll(ocrText)
-        .mapNotNull { extractTrailingEightDigits(it.groupValues[1]) }
-        .toList()
-    if (labeledAccounts.isNotEmpty()) {
-        return labeledAccounts.last()
-    }
-
-    // (d) Bare CBE-style 11–16 digit account numbers; skip transaction IDs and prefer the receiver (last).
-    if (providerHint == PaymentProvider.CBE || ocrText.contains("FT", ignoreCase = true)) {
-        val bareAccounts = CBE_FULL_ACCOUNT_REGEX.findAll(ocrText)
-            .map { it.groupValues[1] }
-            .filter { candidate ->
-                txNumber == null || !txNumber.contains(candidate, ignoreCase = true)
-            }
-            .toList()
-        if (bareAccounts.isNotEmpty()) {
-            return bareAccounts.last().takeLast(8)
-        }
+    // (c) Check a bare pasted CBE Receipt ID (hyphens allowed, 6-64 chars, not a plain word or FT ref).
+    val trimmedAll = ocrText.trim()
+    if (
+        (providerHint == PaymentProvider.CBE || providerHint == null) &&
+        CBE_RECEIPT_ID_REGEX.matches(trimmedAll) &&
+        (trimmedAll.contains('-') || trimmedAll.contains('_') || trimmedAll.any(Char::isDigit))
+    ) {
+        return trimmedAll
     }
 
     return null
-}
-
-/**
- * Extracts the trailing 8 visible digits of an account string only when no mask sits inside those 8 digits.
- */
-private fun extractTrailingEightDigits(raw: String): String? {
-    val compact = raw.replace(Regex("[\\s\\-]"), "")
-    val trailingDigits = compact.takeLastWhile(Char::isDigit)
-    return if (trailingDigits.length >= 8) trailingDigits.takeLast(8) else null
 }
 
 /**
@@ -315,8 +341,8 @@ fun extractTransactionNumberFromUrl(url: String): String? {
                 val key = URLDecoder.decode(parts[0], "UTF-8").lowercase(Locale.ROOT)
                 if (key in TX_QUERY_PARAM_KEYS) {
                     val value = URLDecoder.decode(parts[1], "UTF-8").trim()
-                    if (value.isNotEmpty() && value.all { it.isLetterOrDigit() } && value.length <= 40) {
-                        return value.uppercase(Locale.ROOT)
+                    if (value.isNotEmpty() && CBE_RECEIPT_ID_REGEX.matches(value)) {
+                        return value
                     }
                 }
             }
@@ -329,10 +355,9 @@ fun extractTransactionNumberFromUrl(url: String): String? {
         if (
             lastSegment.isNotEmpty() &&
             lastSegment.lowercase(Locale.ROOT) != "receipt" &&
-            lastSegment.all { it.isLetterOrDigit() } &&
-            lastSegment.length <= 40
+            CBE_RECEIPT_ID_REGEX.matches(lastSegment)
         ) {
-            lastSegment.uppercase(Locale.ROOT)
+            lastSegment
         } else {
             null
         }
@@ -457,6 +482,13 @@ private suspend fun scanQrCodes(image: InputImage): List<String> = suspendCancel
             scanner.close()
             if (cont.isActive) cont.resume(emptyList())
         }
+}
+
+/**
+ * Runs on-device ML Kit Latin text recognition on the provided Bitmap.
+ */
+suspend fun recognizeTextFromBitmap(bitmap: Bitmap): String = withContext(Dispatchers.IO) {
+    recognizeLatinText(InputImage.fromBitmap(bitmap, 0))
 }
 
 /**

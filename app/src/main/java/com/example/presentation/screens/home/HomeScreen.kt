@@ -496,7 +496,7 @@ fun HomeScreen(
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text(
-                                                text = if (isAm) "የክፍያ ደረሰኝ አረጋግጥ" else "Check payment receipt",
+                                                text = if (isAm) "ደረሰኝ አረጋግጥ (ፎቶ / QR)" else "Check receipt (Photo / QR)",
                                                 style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                                 color = BrandLime
                                             )
@@ -1078,7 +1078,7 @@ private fun TransactionStyleScanRow(
                 overflow = TextOverflow.Ellipsis
             )
             Text(
-                text = if (scan.serialNumber.isNotBlank()) "Serial: ${scan.serialNumber}" else if (isAm) "ተከታታይ ቁጥር የለም" else "No serial found",
+                text = scan.locationName.ifBlank { if (isAm) "በስልክ ላይ ተፈትሿል" else "Checked on device" },
                 style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp).tabular(),
                 color = colors.textSecondary,
                 maxLines = 1,

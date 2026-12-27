@@ -42,24 +42,57 @@ class PaymentCheckStore(private val storageFile: File) {
     }
 
     /**
-     * Appends a new record and keeps only the newest 200 entries on disk.
+     * Loads only real provider outcomes (VERIFIED or MISMATCH) for display in the history list.
+     */
+    fun loadRealResults(): List<PaymentCheckRecord> = load().filter(::isRealVerdict)
+
+    /**
+     * Appends a new record only when the provider actually answered (VERIFIED or MISMATCH).
      */
     fun add(record: PaymentCheckRecord) = synchronized(lock) {
+        if (!isRealVerdict(record)) return@synchronized
         val updated = (listOf(record) + load())
+            .filter(::isRealVerdict)
             .sortedByDescending { it.timestampMillis }
             .take(MAX_HISTORY_ENTRIES)
         saveInternal(updated)
     }
 
     /**
-     * Finds the most recent prior check for the same provider and transaction number.
+     * Removes any stored non-final records (such as UNABLE_TO_CHECK or removed NEEDS_INFO) from payment_checks.json.
+     */
+    fun pruneInvalidVerdicts() = synchronized(lock) {
+        if (!storageFile.exists()) return@synchronized
+        val rawCount = try {
+            val raw = storageFile.readText(Charsets.UTF_8)
+            if (raw.isBlank()) 0 else JSONArray(raw).length()
+        } catch (_: Exception) {
+            return@synchronized
+        }
+        val cleaned = load().filter(::isRealVerdict)
+        if (cleaned.size != rawCount) {
+            saveInternal(cleaned)
+        }
+    }
+
+    /**
+     * Finds the most recent prior real check (VERIFIED or MISMATCH) for the same provider and transaction number.
      */
     fun findPrevious(provider: PaymentProvider, number: String): PaymentCheckRecord? {
         val normalized = number.trim().uppercase()
         if (normalized.isEmpty()) return null
         return load().firstOrNull {
-            it.provider == provider && it.transactionNumber.trim().uppercase() == normalized
+            it.provider == provider &&
+                it.transactionNumber.trim().uppercase() == normalized &&
+                isRealVerdict(it)
         }
+    }
+
+    /**
+     * Returns true only when the verdict represents an actual answer from the provider.
+     */
+    private fun isRealVerdict(record: PaymentCheckRecord): Boolean {
+        return record.verdict == PaymentVerdict.VERIFIED || record.verdict == PaymentVerdict.MISMATCH
     }
 
     /**

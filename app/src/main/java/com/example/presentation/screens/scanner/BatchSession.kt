@@ -6,25 +6,22 @@ package com.example.presentation.screens.scanner
 data class BatchEntry(
     val denomination: Int,
     val isGenuine: Boolean,
-    val confidence: Float,
-    val serial: String,
-    val isRepeatedSerial: Boolean
+    val confidence: Float
 )
 
 /**
- * Summarizes statistics and aggregated values for an entire batch scanning session.
+ * Summarizes counts and aggregated monetary values for a batch scanning session.
  */
 data class BatchSummary(
     val total: Int,
     val genuineCount: Int,
     val counterfeitCount: Int,
     val genuineValue: Int,
-    val counterfeitValue: Int,
-    val repeatedSerialCount: Int
+    val counterfeitValue: Int
 )
 
 /**
- * Computes batch summary statistics from a list of batch entries, excluding repeated serials from counts and monetary totals.
+ * Computes batch summary statistics by counting and summing all scanned notes.
  */
 fun summarizeBatch(entries: List<BatchEntry>): BatchSummary {
     var total = 0
@@ -32,20 +29,15 @@ fun summarizeBatch(entries: List<BatchEntry>): BatchSummary {
     var counterfeitCount = 0
     var genuineValue = 0
     var counterfeitValue = 0
-    var repeatedSerialCount = 0
 
     for (entry in entries) {
         total++
-        if (entry.isRepeatedSerial) {
-            repeatedSerialCount++
+        if (entry.isGenuine) {
+            genuineCount++
+            genuineValue += entry.denomination
         } else {
-            if (entry.isGenuine) {
-                genuineCount++
-                genuineValue += entry.denomination
-            } else {
-                counterfeitCount++
-                counterfeitValue += entry.denomination
-            }
+            counterfeitCount++
+            counterfeitValue += entry.denomination
         }
     }
 
@@ -54,7 +46,6 @@ fun summarizeBatch(entries: List<BatchEntry>): BatchSummary {
         genuineCount = genuineCount,
         counterfeitCount = counterfeitCount,
         genuineValue = genuineValue,
-        counterfeitValue = counterfeitValue,
-        repeatedSerialCount = repeatedSerialCount
+        counterfeitValue = counterfeitValue
     )
 }
