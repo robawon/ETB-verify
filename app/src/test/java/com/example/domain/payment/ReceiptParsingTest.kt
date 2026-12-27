@@ -234,4 +234,40 @@ class ReceiptParsingTest {
         assertEquals("minesnot", parsed.claims.receiverText)
         assertEquals("2026/08/24 21:03:45", parsed.claims.dateText)
     }
+
+    /**
+     * Verifies parseCbePage extracts all fields from a WebView-rendered CBE mbreciept.cbe.com.et summary page.
+     */
+    @Test
+    fun `parses rendered CBE SPA receipt summary page`() {
+        val lines = listOf(
+            "Thank you",
+            "Success",
+            "Transaction Completed Successfully!",
+            "Transaction Summary",
+            "ETB 24,254.00 has been debited from Robel Wondwesen Bekele ETB-0376 for Zeritu Amare Gerba ETB-5522 on Dec 03, 2026 05:52 PM with transaction ID: FT26337LHS23. Reason: MB Transfer"
+        )
+        val parsed = parseCbePage(lines, "v2-hfHCx0nVVkJSQGkwckaV")
+        assertEquals("FT26337LHS23", parsed?.transactionNumber)
+        assertEquals("Completed", parsed?.status)
+        assertEquals(0, BigDecimal("24254.00").compareTo(parsed?.amount))
+        assertEquals("Robel Wondwesen Bekele", parsed?.sender)
+        assertEquals("Zeritu Amare Gerba", parsed?.receiver)
+        assertEquals("Dec 03, 2026 05:52 PM", parsed?.dateText)
+    }
+
+    /**
+     * Verifies SPA shell detection and strict HTTPS host checking for the CBE headless WebView renderer.
+     */
+    @Test
+    fun `detects JS SPA shell and strictly allow-lists CBE WebView hosts`() {
+        val spaHtml = "<!doctype html><html><body><div id=\"root\"></div><script src=\"/assets/index.js\"></script></body></html>"
+        assertTrue(looksLikeJsAppShell(spaHtml, emptyList()))
+        assertFalse(looksLikeJsAppShell("<html><body><p>Amount: 500 ETB</p><p>Status: Completed</p><p>Payer: A</p><p>Receiver: B</p></body></html>", listOf("Amount: 500 ETB", "Status: Completed", "Payer: A", "Receiver: B")))
+
+        assertTrue(isAllowedCbeWebViewHost("https://mbreciept.cbe.com.et/v2-hfHCx0nVVkJSQGkwckaV"))
+        assertTrue(isAllowedCbeWebViewHost("https://mb.cbe.com.et/api/v1/transactions/public/transaction-detail/v2-hfHCx0nVVkJSQGkwckaV"))
+        assertFalse(isAllowedCbeWebViewHost("http://mbreciept.cbe.com.et/v2-hfHCx0nVVkJSQGkwckaV"))
+        assertFalse(isAllowedCbeWebViewHost("https://evil.example.com/v2-hfHCx0nVVkJSQGkwckaV"))
+    }
 }

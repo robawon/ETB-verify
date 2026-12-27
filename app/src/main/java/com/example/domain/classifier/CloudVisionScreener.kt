@@ -25,7 +25,8 @@ private const val TAG = "CloudVisionScreener"
 private const val PRIMARY_TIMEOUT_MS = 25_000L
 private const val FALLBACK_TIMEOUT_MS = 35_000L
 private const val MAX_IMAGE_DIMENSION_PX = 1024
-private const val MIN_SCREENING_CONFIDENCE = 0.55f
+private const val MIN_GENUINE_CONFIDENCE = 0.65f
+private const val MIN_SUSPECT_CONFIDENCE = 0.80f
 
 private val TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:429|503|504)\\b")
 private val NON_TRANSIENT_HTTP_STATUS_REGEX = Regex("\\b(?:400|401|403)\\b")
@@ -88,16 +89,20 @@ class CloudVisionScreener {
 
     private val systemPrompt = content {
         text(
-            "You are a conservative visual screening helper for Ethiopian Birr (ETB) banknotes, specifically the 2020/2023 National Bank of Ethiopia 100 ETB and 200 ETB series. " +
+            "You are a fair, balanced visual screening helper for Ethiopian Birr (ETB) banknotes, specifically the 2020/2023 National Bank of Ethiopia 100 ETB and 200 ETB series. " +
                 "Known visual layout references: " +
-                "(1) 100 ETB (blue palette): Fasil Ghebbi castle and Aksum obelisk motif, roaring lion watermark area, segmented red/orange/gold metallic windowed security thread, 'ONE HUNDRED BIRR' / 'መቶ ብር', sharp guilloche borders, and crisp serial numbers on opposite edges. " +
-                "(2) 200 ETB (purple/magenta palette): dove carrying an olive branch, green-to-gold shifting outline map of Ethiopia, segmented green metallic windowed security thread, 'TWO HUNDRED BIRR' / 'ሁለት መቶ ብር', sharp guilloche borders, and crisp serial numbers. " +
-                "Check carefully for visual counterfeit red flags: mirrored or reversed text/numbers (backwards lettering), flat/printed-on or missing metallic windowed security thread, washed-out/incorrect paper tint or color shifts (especially a bluish/cyan/grey wash on a 200 ETB note instead of crisp off-white and purple-magenta ink), dull or flat-looking green Ethiopia map patch, photocopy halftone dots or uneven ink bleed, softened/fuzzy fine guilloche lines or smudged dove/castle micro-details, distorted/altered serial typography, misaligned borders, or heavy digital/screen moiré artifacts. " +
-                "Ordinary smartphone photos taken in decent light cannot verify raised intaglio ink, UV fluorescence, or magnetic ink, so always note this as a preliminary visual screening aid — never claim official bank proof. " +
-                "If ANY clear counterfeit red flag appears (including a blue/washed-out tint, dull ink, blurry fine lines, mirrored text, or flat security thread — even if the dove/castle layout and serial numbers look right), return verdict='suspect'. " +
-                "Return verdict='likely_genuine' ONLY when the paper tone, purple/blue palette, metallic thread, fine guilloche sharpness, artwork, and numerals all look crisp and consistent with a genuine note with no counterfeit anomalies. " +
-                "For lower-resolution, compressed, dim, or rotated photos, still give your best conservative preliminary verdict whenever key features remain recognizable — simply lower confidence and mention image quality in concerns. " +
-                "Only return verdict='uncertain' with lightingIssue=true if the image is not an ETB banknote or is genuinely unreadable."
+                "(1) 100 ETB (blue palette): Fasil Ghebbi castle and Aksum obelisk motif, roaring lion watermark area, segmented red/orange/gold metallic windowed security thread, 'ONE HUNDRED BIRR' / 'መቶ ብር', guilloche borders, and serial numbers on opposite edges. " +
+                "(2) 200 ETB (purple/magenta palette): dove carrying an olive branch, green-to-gold shifting outline map of Ethiopia, segmented green metallic windowed security thread, 'TWO HUNDRED BIRR' / 'ሁለት መቶ ብር', guilloche borders, and serial numbers. " +
+                "IMPORTANT — REAL SMARTPHONE PHOTO ARTIFACTS ARE NOT COUNTERFEIT PROOF: " +
+                "Indoor warm/cool lighting and white balance frequently shift a purple 200 ETB note toward bluish/pink/grey or make a blue 100 ETB note look darker/warmer. " +
+                "A metallic security thread or shifting Ethiopia map photographed straight-on from a single angle often looks dark, flat, or matte rather than shiny. " +
+                "Ordinary circulated banknotes naturally show folds, creases, stains, and softened ink. " +
+                "Phone cameras also introduce mild softness, shadows, glare, and JPEG compression. " +
+                "NEVER return verdict='suspect' solely because of color cast, lighting tint, single-angle dull metallic sheen, circulation wear, creases, glare, mild blur, or photo compression. " +
+                "Return verdict='suspect' ONLY when you see clear, unmistakable counterfeit defects that normal photography cannot explain — such as mirrored/reversed text or numerals, blatantly wrong denomination artwork/layout, obvious photocopy halftone dots or severe ink bleed, completely missing/unsegmented printed-on security thread structure, fabricated or distorted serial typography, or clearly mismatched/misprinted borders. " +
+                "Return verdict='likely_genuine' when the denomination artwork, layout, text orientation, numerals, color family, and security thread placement are consistent with a genuine note and there are no unmistakable counterfeit defects (note lighting/wear caveats in concerns as informational notes if present). " +
+                "Return verdict='uncertain' with lightingIssue=true whenever the image is too dim, blurry, glared, cropped, color-cast, or ambiguous to judge confidently — prefer uncertain over falsely flagging a real note as suspect. " +
+                "Always frame the summary as a preliminary visual screening aid — never claim official bank proof."
         )
     }
 
@@ -178,11 +183,12 @@ class CloudVisionScreener {
         val prompt = content {
             image(scaledBitmap)
             text(
-                "Perform a preliminary visual screening of this Ethiopian Birr banknote photo (note may be low-resolution, compressed, dim, creased, rotated, or mirrored — inspect text orientation carefully!). $denomHint " +
-                    "Check: (1) denomination numerals & color palette (100 ETB blue vs 200 ETB purple/magenta), (2) text/serial orientation (flag mirrored/reversed text immediately as suspect), " +
-                    "(3) windowed metallic security thread (missing, flat printed-on, or misaligned), (4) print sharpness & paper texture (photocopy blur, ink bleed, washed-out hues, blotches), " +
-                    "(5) artwork details (castle/obelisk/lion on 100 ETB; dove/Ethiopia map on 200 ETB). " +
-                    "Note any photo quality limits in concerns, and list concrete visual observations in visibleChecks."
+                "Perform a fair preliminary visual screening of this Ethiopian Birr banknote photo (keep in mind phone lighting, white balance, single-angle metallic sheen, creases, wear, and mild blur are normal on real bills). $denomHint " +
+                    "Check: (1) denomination numerals & overall color family (100 ETB blue vs 200 ETB purple/magenta), (2) text/serial orientation (flag clearly mirrored/reversed lettering as suspect), " +
+                    "(3) windowed metallic security thread placement (remember it can look dark/flat from one angle — only flag if clearly missing or obviously fake-printed), " +
+                    "(4) clear counterfeit print defects (obvious halftone photocopy dots, severe ink bleed, fabricated fonts, or wrong layout — do not treat mild camera softness as fake), " +
+                    "(5) artwork match (castle/obelisk/lion on 100 ETB; dove/Ethiopia map on 200 ETB). " +
+                    "If photo quality or lighting makes authenticity unclear, return verdict='uncertain' with lightingIssue=true rather than calling a real note suspect."
             )
         }
 
@@ -233,76 +239,6 @@ class CloudVisionScreener {
         }
     }
 
-    private fun parseScreeningJson(
-        jsonString: String,
-        targetDenomination: Int
-    ): ClassificationResult {
-        val json = JSONObject(jsonString)
-        val verdict = json.optString("verdict", "uncertain").lowercase().trim()
-        val rawDenom = json.optInt("denomination", 0)
-        val denom = when {
-            rawDenom in listOf(100, 200) -> rawDenom
-            targetDenomination in listOf(100, 200) -> targetDenomination
-            else -> 0
-        }
-        val confidence = json.optDouble("confidence", 0.0).toFloat().coerceIn(0f, 1f)
-        val summary = json.optString("summary", "").trim()
-        val lightingIssue = json.optBoolean("lightingIssue", false)
-
-        val visibleChecks = mutableListOf<String>()
-        json.optJSONArray("visibleChecks")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let(visibleChecks::add)
-            }
-        }
-
-        val concerns = mutableListOf<String>()
-        json.optJSONArray("concerns")?.let { arr ->
-            for (i in 0 until arr.length()) {
-                arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let(concerns::add)
-            }
-        }
-
-        if (lightingIssue || verdict == "uncertain" || confidence < MIN_SCREENING_CONFIDENCE || denom !in listOf(100, 200)) {
-            val uncertainMsg = summary.ifBlank {
-                "Photo quality or visual evidence wasn't clear enough for preliminary screening. Place the note flat in good light and try again."
-            }
-            return ClassificationResult(
-                label = "uncertain",
-                isGenuine = false,
-                denomination = denom,
-                confidence = confidence,
-                serialNumber = "",
-                defects = concerns,
-                rawLabel = "cloud_uncertain",
-                isUncertain = true,
-                uncertainReason = uncertainMsg,
-                analysisSource = SOURCE_CLOUD_AI,
-                screeningSummary = uncertainMsg,
-                visibleChecks = visibleChecks
-            )
-        }
-
-        val isLikelyGenuine = verdict == "likely_genuine"
-        val denomSuffix = denom.toString()
-        val mappedLabel = if (isLikelyGenuine) "genuine_${denomSuffix}_etb" else "counterfeit_${denomSuffix}_etb"
-
-        return ClassificationResult(
-            label = mappedLabel,
-            isGenuine = isLikelyGenuine,
-            denomination = denom,
-            confidence = confidence,
-            serialNumber = "",
-            defects = concerns,
-            rawLabel = mappedLabel,
-            isUncertain = false,
-            uncertainReason = "",
-            analysisSource = SOURCE_CLOUD_AI,
-            screeningSummary = summary,
-            visibleChecks = visibleChecks
-        )
-    }
-
     private fun uncertainScreening(reason: String, denomination: Int): ClassificationResult {
         return ClassificationResult(
             label = "uncertain",
@@ -322,5 +258,88 @@ class CloudVisionScreener {
 
     companion object {
         const val SOURCE_CLOUD_AI = "cloud_ai_screening"
+
+        /**
+         * Parses structured Cloud AI JSON and applies conservative confidence thresholds for genuine vs suspect verdicts.
+         */
+        internal fun parseScreeningJson(
+            jsonString: String,
+            targetDenomination: Int
+        ): ClassificationResult {
+            val json = JSONObject(jsonString)
+            val verdict = json.optString("verdict", "uncertain").lowercase().trim()
+            val rawDenom = json.optInt("denomination", 0)
+            val denom = when {
+                rawDenom in listOf(100, 200) -> rawDenom
+                targetDenomination in listOf(100, 200) -> targetDenomination
+                else -> 0
+            }
+            val confidence = json.optDouble("confidence", 0.0).toFloat().coerceIn(0f, 1f)
+            val summary = json.optString("summary", "").trim()
+            val lightingIssue = json.optBoolean("lightingIssue", false)
+
+            val visibleChecks = mutableListOf<String>()
+            json.optJSONArray("visibleChecks")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let(visibleChecks::add)
+                }
+            }
+
+            val concerns = mutableListOf<String>()
+            json.optJSONArray("concerns")?.let { arr ->
+                for (i in 0 until arr.length()) {
+                    arr.optString(i).trim().takeIf { it.isNotEmpty() }?.let(concerns::add)
+                }
+            }
+
+            val requiredConfidence = when (verdict) {
+                "likely_genuine" -> MIN_GENUINE_CONFIDENCE
+                "suspect" -> MIN_SUSPECT_CONFIDENCE
+                else -> 1f
+            }
+
+            if (lightingIssue ||
+                verdict !in listOf("likely_genuine", "suspect") ||
+                confidence < requiredConfidence ||
+                denom !in listOf(100, 200)
+            ) {
+                val uncertainMsg = summary.ifBlank {
+                    "Photo quality or visual evidence wasn't clear enough for preliminary screening. Place the note flat in good light and try again."
+                }
+                return ClassificationResult(
+                    label = "uncertain",
+                    isGenuine = false,
+                    denomination = denom,
+                    confidence = confidence,
+                    serialNumber = "",
+                    defects = concerns,
+                    rawLabel = "cloud_uncertain",
+                    isUncertain = true,
+                    uncertainReason = uncertainMsg,
+                    analysisSource = SOURCE_CLOUD_AI,
+                    screeningSummary = uncertainMsg,
+                    visibleChecks = visibleChecks
+                )
+            }
+
+            val isLikelyGenuine = verdict == "likely_genuine"
+            val denomSuffix = denom.toString()
+            val mappedLabel = if (isLikelyGenuine) "genuine_${denomSuffix}_etb" else "counterfeit_${denomSuffix}_etb"
+
+            return ClassificationResult(
+                label = mappedLabel,
+                isGenuine = isLikelyGenuine,
+                denomination = denom,
+                confidence = confidence,
+                serialNumber = "",
+                defects = concerns,
+                rawLabel = mappedLabel,
+                isUncertain = false,
+                uncertainReason = "",
+                analysisSource = SOURCE_CLOUD_AI,
+                screeningSummary = summary,
+                visibleChecks = visibleChecks
+            )
+        }
     }
 }
