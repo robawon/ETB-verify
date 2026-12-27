@@ -18,9 +18,11 @@ suspend fun checkPayment(
     expectedReceiver: String?,
     history: PaymentCheckStore,
     isAm: Boolean = false,
-    unofficialLinkWarning: Boolean = false
+    unofficialLinkWarning: Boolean = false,
+    receiverAccountSuffix: String? = null
 ): PaymentCheckResult {
     val cleanNumber = transactionNumber.trim().uppercase(Locale.ROOT)
+    val cleanSuffix = receiverAccountSuffix?.filter(Char::isDigit)?.takeIf { it.isNotEmpty() }
     val warnings = mutableListOf<String>()
 
     if (unofficialLinkWarning) {
@@ -39,7 +41,11 @@ suspend fun checkPayment(
         )
     }
 
-    val fetchResult = fetchProviderReceipt(provider, cleanNumber)
+    val fetchResult = fetchProviderReceipt(
+        provider = provider,
+        transactionNumber = cleanNumber,
+        receiverAccountSuffix = cleanSuffix
+    )
     val result = when (fetchResult) {
         FetchResult.NotFound -> PaymentCheckResult(
             verdict = PaymentVerdict.NOT_FOUND,
@@ -257,10 +263,12 @@ private fun formatShortDate(timestampMillis: Long): String {
  */
 private fun localizeUnableMessage(message: String, isAm: Boolean): String {
     if (!isAm) return message
+    val lower = message.lowercase(Locale.ROOT)
     return when {
-        "could not be read" in message.lowercase(Locale.ROOT) -> "የአገልግሎት ሰጪው ገጽ ሊነበብ አልቻለም።"
-        "redirect" in message.lowercase(Locale.ROOT) -> "መደበኛ ያልሆነ አድራሻ ተከልክሏል።"
-        "only letters and digits" in message.lowercase(Locale.ROOT) -> "የግብይት ቁጥሩ ፊደላትና ቁጥሮች ብቻ መያዝ አለበት (እስከ 40)።"
+        "last 8 digits" in lower -> "ለ CBE FT ቁጥር የተቀባዩን ሂሳብ የመጨረሻ 8 አሃዞች ያስገቡ (ወይም የደረሰኙን QR ኮድ ይቃኙ)።"
+        "could not be read" in lower -> "የአገልግሎት ሰጪው ገጽ ሊነበብ አልቻለም።"
+        "redirect" in lower -> "መደበኛ ያልሆነ አድራሻ ተከልክሏል።"
+        "only letters and digits" in lower -> "የግብይት ቁጥሩ ፊደላትና ቁጥሮች ብቻ መያዝ አለበት (እስከ 40)።"
         else -> "የአገልግሎት ሰጪውን ገጽ መድረስ አልተቻለም። የኢንተርኔት ግንኙነትዎን ያረጋግጡና እንደገና ይሞክሩ።"
     }
 }

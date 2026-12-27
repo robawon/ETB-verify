@@ -213,8 +213,14 @@ class CloudVisionScreener {
             throw e
         } catch (e: Exception) {
             Log.e(TAG, "Cloud AI screening failed", e)
+            val rawMessage = e.localizedMessage.orEmpty()
+            val reason = if ("app check" in rawMessage.lowercase()) {
+                "Cloud AI screening rejected by Firebase App Check on this build. For a local debug phone install, register this device's debug token from Logcat in Firebase Console (or use a release build). Check the note by hand."
+            } else {
+                "Cloud AI screening unavailable (${rawMessage.ifBlank { "network or access error" }}). Check the note by hand."
+            }
             uncertainScreening(
-                reason = "Cloud AI screening unavailable (${e.localizedMessage ?: "network or access error"}). Check the note by hand.",
+                reason = reason,
                 denomination = targetDenomination
             )
         } finally {

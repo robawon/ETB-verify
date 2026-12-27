@@ -121,7 +121,17 @@ fun InspectionResultScreen(
             )
             withContext(Dispatchers.Main) {
                 isReverifyingCloud = false
-                onResultUpdated(updated)
+                if (!result.isUncertain && cloudResult.isUncertain && cloudResult.confidence == 0f) {
+                    Toast.makeText(
+                        context,
+                        cloudResult.uncertainReason.ifBlank {
+                            if (isAm) "የደመና AI ፍተሻ አልተሳካም።" else "Cloud AI check failed."
+                        },
+                        Toast.LENGTH_LONG
+                    ).show()
+                } else {
+                    onResultUpdated(updated)
+                }
             }
         }
     }
