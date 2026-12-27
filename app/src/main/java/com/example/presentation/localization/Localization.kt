@@ -139,7 +139,7 @@ object Loc {
     fun inspectionTelemetry(isAm: Boolean) = yourChecks(isAm)
     fun criticalAlert(isAm: Boolean) = if (isAm) "አዲስ ሀሰተኛ 200 ብር • አዳማ" else "New fake 200 ETB seen in Adama"
     fun alertDesc(isAm: Boolean) = if (isAm) "አዲስ ሀሰተኛ 200 ብር በአዳማ ታይቷል · ከ2 ሰዓት በፊት" else "New fake 200 ETB seen in Adama · 2h ago"
-    fun alertDetail(isAm: Boolean) = if (isAm) "ተመሳሳይ ተከታታይ ቁጥር ያላቸው ብሮች ታይተዋል። ዝርዝር ለማየት ይንኩ።" else "Notes with similar colors and serial numbers were reported. Tap to view details."
+    fun alertDetail(isAm: Boolean) = if (isAm) "ተመሳሳይ ቀለም ያላቸው የተጠረጠሩ ብሮች ታይተዋል። ዝርዝር ለማየት ይንኩ።" else "Notes with similar colors were reported. Tap to view details."
     fun reviewSignatures(isAm: Boolean) = seeDetails(isAm)
     fun genuineBanknote(isAm: Boolean) = genuine(isAm)
     fun counterfeitDetected(isAm: Boolean) = suspect(isAm)

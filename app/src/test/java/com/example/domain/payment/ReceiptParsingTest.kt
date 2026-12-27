@@ -8,7 +8,8 @@ import org.junit.Test
 import java.math.BigDecimal
 
 /**
- * Plain JUnit tests for receipt transaction-number extraction, host allow-listing, and amount normalization.
+ * Plain JUnit tests for receipt transaction-number extraction, host allow-listing, URL building,
+ * date matching, and amount normalization.
  */
 class ReceiptParsingTest {
 
@@ -47,7 +48,7 @@ class ReceiptParsingTest {
     }
 
     /**
-     * Verifies extracting a CBE FT transaction number from labeled receipt text.
+     * Verifies extracting a CBE FT transaction number and amount from labeled receipt text.
      */
     @Test
     fun `extracts CBE FT reference number`() {
@@ -68,59 +69,92 @@ class ReceiptParsingTest {
     }
 
     /**
-     * Verifies auto-extracting the receiver's last 8 account digits from CBE receipt text.
+     * Verifies a bare hyphenated CBE Receipt ID builds the mbreciept.cbe.com.et URL cleanly.
      */
     @Test
-    fun `auto extracts CBE receiver account suffix preferring receiver over sender`() {
-        val text = """
-            Commercial Bank of Ethiopia
-            Payer Account: 1000111122223
-            Receiver Account: 1000999988887
-            Reference No: FT26337LHS23
-            Transferred Amount: 24,254.00 ETB
-        """.trimIndent()
-        val parsed = parseReceiptText(text)
-        assertEquals(PaymentProvider.CBE, parsed.detectedProvider)
-        assertEquals("FT26337LHS23", parsed.claims.transactionNumber)
-        assertEquals("99988887", parsed.claims.receiverAccountSuffix)
+    fun `builds official URL for bare hyphenated CBE receipt id`() {
+        val receiptId = "0123-ABCD-9876"
+        val parsed = parseReceiptText(receiptId)
+        assertEquals(receiptId, parsed.claims.transactionNumber)
         assertEquals(
-            "https://apps.cbe.com.et:100/?id=FT26337LHS2399988887",
-            buildOfficialReceiptUrl(
-                provider = PaymentProvider.CBE,
-                transactionNumber = parsed.claims.transactionNumber!!,
-                receiverAccountSuffix = parsed.claims.receiverAccountSuffix
-            )
+            "https://mbreciept.cbe.com.et/$receiptId",
+            buildOfficialReceiptUrl(PaymentProvider.CBE, receiptId)
         )
     }
 
     /**
-     * Verifies recognizing a schemeless official CBE legacy URL and pulling its combined FT + 8-digit ID.
+     * Verifies an existing allow-listed apps.cbe.com.et:100 URL is preserved exact as it is.
      */
     @Test
-    fun `extracts combined CBE FT id from schemeless official link`() {
+    fun `preserves allow-listed CBE legacy link exact as received`() {
+        val link = "https://apps.cbe.com.et:100/?id=FT26337LHS2312345678"
+        val parsed = parseReceiptText(link)
+        assertEquals(PaymentProvider.CBE, parsed.detectedProvider)
+        assertEquals(link, parsed.officialReceiptUrl)
+        assertEquals(
+            link,
+            buildOfficialReceiptUrl(PaymentProvider.CBE, "FT26337LHS2312345678", parsed.officialReceiptUrl)
+        )
+    }
+
+    /**
+     * Verifies recognizing a schemeless official CBE legacy URL and preserving it as HTTPS.
+     */
+    @Test
+    fun `extracts official CBE link from schemeless link`() {
         val text = "apps.cbe.com.et:100/?id=FT26337LHS2312345678"
         val parsed = parseReceiptText(text)
         assertEquals(PaymentProvider.CBE, parsed.detectedProvider)
-        assertEquals("FT26337LHS2312345678", parsed.claims.transactionNumber)
-        assertEquals("12345678", parsed.claims.receiverAccountSuffix)
+        assertEquals("https://apps.cbe.com.et:100/?id=FT26337LHS2312345678", parsed.officialReceiptUrl)
         assertEquals(
             "https://apps.cbe.com.et:100/?id=FT26337LHS2312345678",
-            buildOfficialReceiptUrl(PaymentProvider.CBE, parsed.claims.transactionNumber!!)
+            buildOfficialReceiptUrl(PaymentProvider.CBE, parsed.claims.transactionNumber!!, parsed.officialReceiptUrl)
         )
     }
 
     /**
-     * Verifies masked accounts with fewer than 8 trailing digits do not return a bogus suffix.
+     * Verifies an FT-only CBE reference without a QR code or link returns no official URL.
      */
     @Test
-    fun `ignores heavily masked account numbers with fewer than 8 visible digits`() {
-        val text = """
-            Commercial Bank of Ethiopia
-            Receiver Account: 1****5678
-            Reference No: FT26337LHS23
-        """.trimIndent()
-        val parsed = parseReceiptText(text)
-        assertNull(parsed.claims.receiverAccountSuffix)
+    fun `returns null URL for FT-only CBE reference without QR or link`() {
+        assertNull(buildOfficialReceiptUrl(PaymentProvider.CBE, "FT26337LHS23", officialReceiptUrl = null))
+    }
+
+    /**
+     * Verifies strict HTTPS host and port allow-listing rejects plain HTTP and unexpected ports.
+     */
+    @Test
+    fun `strictly allows only official HTTPS hosts and ports`() {
+        assertTrue(isAllowedOfficialHost("https://apps.cbe.com.et:100/?id=FT26337LHS2312345678"))
+        assertTrue(isAllowedOfficialHost("https://mbreciept.cbe.com.et/FT26337LHS23"))
+        assertTrue(isAllowedOfficialHost("https://transactioninfo.ethiotelecom.et/receipt/DDQ18SQ4KF"))
+
+        assertFalse(isAllowedOfficialHost("http://apps.cbe.com.et:100/?id=FT26337LHS2312345678"))
+        assertFalse(isAllowedOfficialHost("https://apps.cbe.com.et:8080/?id=FT26337LHS2312345678"))
+        assertFalse(isAllowedOfficialHost("https://apps.cbe.com.et/?id=FT26337LHS2312345678"))
+        assertFalse(isAllowedOfficialHost("https://evil.example.com/receipt/DDQ18SQ4KF"))
+    }
+
+    /**
+     * Verifies datesRoughlyMatch accepts equivalent calendar dates and flags mismatched days or years.
+     */
+    @Test
+    fun `compares receipt dates roughly by calendar tokens`() {
+        assertTrue(datesRoughlyMatch("27/12/2026 09:49", "2026-12-27"))
+        assertFalse(datesRoughlyMatch("27/12/2026", "20/12/2025"))
+        assertFalse(datesRoughlyMatch("27/12/2026", "05/03/2026"))
+    }
+
+    /**
+     * Verifies verifyCbeSlipReferenceMatches catches slips belonging to a different FT reference.
+     */
+    @Test
+    fun `verifies CBE slip reference matches queried FT number`() {
+        val matchingSlip = "Customer Receipt\nReference No: FT26337LHS23\nAmount: 24,254.00 ETB"
+        val differentSlip = "Customer Receipt\nReference No: FT99999XYZ11\nAmount: 24,254.00 ETB"
+        assertTrue(verifyCbeSlipReferenceMatches(matchingSlip, "FT26337LHS23"))
+        assertFalse(verifyCbeSlipReferenceMatches(differentSlip, "FT26337LHS23"))
+        assertFalse(verifyCbeSlipReferenceMatches("Customer Receipt\nAmount: 24,254.00 ETB", "FT26337LHS23"))
     }
 
     /**
@@ -149,5 +183,55 @@ class ReceiptParsingTest {
         assertEquals(0, BigDecimal("24254.00").compareTo(parsed?.amount))
         assertEquals("Abebe Bikila", parsed?.sender)
         assertEquals("Tigist Tufa", parsed?.receiver)
+    }
+
+    /**
+     * Verifies parsing the real CBE Transaction Summary paragraph layout shown in the user's screenshot.
+     */
+    @Test
+    fun `parses real CBE transaction summary paragraph`() {
+        val text = """
+            Transaction Completed Successfully!
+            Transaction Summary
+            ETB 24,254.00 has been debited from Robel
+            Wondwesen Bekele ETB-0376 for Zeritu Amare
+            Gerba ETB-5522 on Dec 03, 2026 05:52 PM
+            with transaction ID: FT26337LHS23. Reason:
+            MB Transfer
+            Total Amount Debited: ETB24257.60
+            Commercial Bank of Ethiopia
+        """.trimIndent()
+        val parsed = parseReceiptText(text)
+        assertEquals(PaymentProvider.CBE, parsed.detectedProvider)
+        assertEquals("FT26337LHS23", parsed.claims.transactionNumber)
+        assertEquals(0, BigDecimal("24254.00").compareTo(parsed.claims.amount))
+        assertEquals("Robel Wondwesen Bekele", parsed.claims.senderText)
+        assertEquals("Zeritu Amare Gerba", parsed.claims.receiverText)
+        val dateText = parsed.claims.dateText
+        assertEquals("Dec 03, 2026 05:52 PM", dateText)
+        assertTrue(dateText != null && datesRoughlyMatch(dateText, "2026-12-03"))
+        assertFalse(dateText != null && datesRoughlyMatch(dateText, "2026-11-03"))
+    }
+
+    /**
+     * Verifies parsing the real Telebirr app receipt layout even when the word Telebirr is absent.
+     */
+    @Test
+    fun `parses real Telebirr receipt layout without brand name`() {
+        val text = """
+            Successful
+            -33,008.00 (ETB)
+            Transaction Time: 2026/08/24 21:03:45
+            Transaction Type: Transfer Money
+            Transaction To: minesnot
+            Transaction Number: DHO54YZ723
+            QR Code
+        """.trimIndent()
+        val parsed = parseReceiptText(text)
+        assertEquals(PaymentProvider.TELEBIRR, parsed.detectedProvider)
+        assertEquals("DHO54YZ723", parsed.claims.transactionNumber)
+        assertEquals(0, BigDecimal("33008.00").compareTo(parsed.claims.amount))
+        assertEquals("minesnot", parsed.claims.receiverText)
+        assertEquals("2026/08/24 21:03:45", parsed.claims.dateText)
     }
 }

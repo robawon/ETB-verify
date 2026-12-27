@@ -40,8 +40,7 @@ android {
       keyPassword = System.getenv("KEY_PASSWORD")
     }
     create("debugConfig") {
-      val customKeystore = file("${rootDir}/debug.keystore")
-      storeFile = if (customKeystore.exists()) customKeystore else signingConfigs.getByName("debug").storeFile
+      storeFile = file("${rootDir}/debug.keystore")
       storePassword = "android"
       keyAlias = "androiddebugkey"
       keyPassword = "android"

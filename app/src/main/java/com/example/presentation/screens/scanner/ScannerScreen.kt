@@ -65,7 +65,6 @@ import com.example.domain.classifier.CloudVisionScreener
 import com.example.domain.classifier.ImagePreprocessor
 import com.example.domain.model.ClassificationResult
 import com.example.domain.model.Denomination
-import com.example.domain.ocr.BanknoteSerialOcr
 import com.example.domain.storage.saveScanPhoto
 import com.example.presentation.components.BottomShieldNavigation
 import com.example.presentation.components.PermissionNotice
@@ -101,7 +100,6 @@ data class SampleSpecimenItem(
 @Composable
 fun ScannerScreen(
     classifier: BanknoteClassifier,
-    serialOcr: BanknoteSerialOcr,
     onBackClick: () -> Unit,
     onNavigate: (String) -> Unit,
     onInspectionResult: (ClassificationResult) -> Unit,
@@ -139,12 +137,12 @@ fun ScannerScreen(
                 referenceNotesEn = listOf(
                     "Clean off-white paper tone with sharp purple-magenta guilloche borders",
                     "Reflective green metallic Ethiopia map patch and clear windowed security thread",
-                    "Sharp dove motif, crisp serial typography, and normal text orientation"
+                    "Sharp dove motif, crisp lettering, and normal text orientation"
                 ),
                 referenceNotesAm = listOf(
                     "ንጹህ ነጭ ወረቀትና ጥርት ያለ ወይንጠጅ-ሮዝ ጠርዝ",
                     "አንጸባራቂ አረንጓዴ የኢትዮጵያ ካርታና ግልጽ የደህንነት ክር",
-                    "ጥርት ያለ የርግብ ምስልና ተከታታይ ቁጥር"
+                    "ጥርት ያለ የርግብ ምስልና ጽሑፍ"
                 )
             ),
             // [AM-REVIEW]
@@ -181,7 +179,7 @@ fun ScannerScreen(
                 referenceNotesEn = listOf(
                     "Sharp blue palette with fine guilloche lines and clean paper edges",
                     "Visible segmented red/orange/gold metallic windowed security thread",
-                    "Clear Aksum obelisk, Fasil Ghebbi castle, lion motif, and upright serial numbers"
+                    "Clear Aksum obelisk, Fasil Ghebbi castle, and lion motif"
                 ),
                 referenceNotesAm = listOf(
                     "ጥርት ያለ ሰማያዊ ቀለምና ግልጽ መስመሮች",
@@ -197,15 +195,15 @@ fun ScannerScreen(
                 isGenuine = false,
                 denom = 100,
                 drawableRes = R.drawable.sample_counterfeit_100,
-                referenceSummaryEn = "Suspect 100 ETB sample: mirrored/reversed text and serial numbers with faded blue ink blotches clearly indicate a counterfeit print.",
-                referenceSummaryAm = "የተጠረጠረ የ100 ብር ናሙና፡ የተገለበጠ ጽሑፍ እና ተከታታይ ቁጥር እንዲሁም የደበዘዘ ሰማያዊ ቀለም ግልጽ የሀሰተኛ ምልክቶች ናቸው።",
+                referenceSummaryEn = "Suspect 100 ETB sample: mirrored/reversed text with faded blue ink blotches clearly indicate a counterfeit print.",
+                referenceSummaryAm = "የተጠረጠረ የ100 ብር ናሙና፡ የተገለበጠ ጽሑፍ እንዲሁም የደበዘዘ ሰማያዊ ቀለም ግልጽ የሀሰተኛ ምልክቶች ናቸው።",
                 referenceNotesEn = listOf(
-                    "Mirrored/reversed 'National Bank of Ethiopia', 'ONE HUNDRED BIRR', and serial numbers",
+                    "Mirrored/reversed 'National Bank of Ethiopia' and 'ONE HUNDRED BIRR' lettering",
                     "Washed-out, uneven blue ink with greenish smudges and faded borders",
                     "Handwritten pen markings and poor print contrast"
                 ),
                 referenceNotesAm = listOf(
-                    "የተገለበጠ የባንክ ጽሑፍ፣ 'ONE HUNDRED BIRR' እና ተከታታይ ቁጥር",
+                    "የተገለበጠ የባንክ ጽሑፍ እና 'ONE HUNDRED BIRR'",
                     "የደበዘዘና የተበላሸ ሰማያዊ ቀለም",
                     "የእጅ እስክሪብቶ ምልክትና ዝቅተኛ የህትመት ጥራት"
                 )
@@ -272,16 +270,15 @@ fun ScannerScreen(
         label = "scanLineY"
     )
 
+    /**
+     * Adds a completed banknote scan result to the current batch session.
+     */
     fun addToBatch(result: ClassificationResult) {
-        val serial = result.serialNumber.trim()
-        val isRepeated = serial.isNotBlank() && batchEntries.any { it.serial.trim().equals(serial, ignoreCase = true) }
         batchEntries.add(
             BatchEntry(
                 denomination = result.denomination,
                 isGenuine = result.isGenuine,
-                confidence = result.confidence,
-                serial = result.serialNumber,
-                isRepeatedSerial = isRepeated
+                confidence = result.confidence
             )
         )
     }
@@ -402,14 +399,8 @@ fun ScannerScreen(
                 )
             }
 
-            val extractedSerial = if (!classification.isUncertain) {
-                serialOcr.extractSerialNumber(bitmap)
-            } else {
-                ""
-            }
             val savedPhotoPath = saveScanPhoto(context, bitmap)
             val finalResult = classification.copy(
-                serialNumber = extractedSerial,
                 imagePath = savedPhotoPath
             )
 
@@ -634,19 +625,13 @@ fun ScannerScreen(
                         color = if (summary.counterfeitCount > 0) SuspectRed else MutedLight,
                         fontWeight = FontWeight.SemiBold
                     )
-                    if (summary.repeatedSerialCount > 0) {
-                        Text(
-                            // [AM-REVIEW]
-                            text = if (isAm) "ተመሳሳይ ተከታታይ ቁጥሮች: ${summary.repeatedSerialCount}" else "Repeated serial numbers: ${summary.repeatedSerialCount}",
-                            color = SuspectRed,
-                            style = MaterialTheme.typography.bodySmall
-                        )
-                    }
                     HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp), color = HairlineLight)
                     batchEntries.forEachIndexed { index, entry ->
                         val statusText = if (entry.isGenuine) Loc.genuine(isAm) else Loc.suspect(isAm)
+                        val pct = (entry.confidence * 100f).toInt().coerceIn(0, 100)
+                        val denomLabel = if (isAm) "${entry.denomination} ብር" else "${entry.denomination} ETB"
                         Text(
-                            text = "${index + 1}. ${entry.denomination} ETB · $statusText",
+                            text = "${index + 1}. $denomLabel • $statusText • $pct%",
                             color = if (entry.isGenuine) BrandInk else SuspectRed,
                             style = MaterialTheme.typography.bodySmall
                         )

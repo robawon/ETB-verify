@@ -1,29 +1,45 @@
 package com.example.domain.payment
 
+import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.Color
+import android.graphics.pdf.PdfRenderer
+import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.IOException
+import java.io.InterruptedIOException
 import java.math.BigDecimal
+import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.net.URL
+import java.net.UnknownHostException
 import java.util.Locale
 import java.util.zip.Inflater
+import javax.net.ssl.SSLException
 
 private const val LOG_TAG = "PaymentCheck"
-private const val CONNECT_TIMEOUT_MS = 10_000
-private const val READ_TIMEOUT_MS = 10_000
+private const val CONNECT_TIMEOUT_MS = 15_000
+private const val READ_TIMEOUT_MS = 15_000
 private const val MAX_RESPONSE_BYTES = 500 * 1024
+private const val MAX_PDF_RESPONSE_BYTES = 2 * 1024 * 1024
 private const val MAX_REDIRECTS = 5
+private const val MAX_NETWORK_ATTEMPTS = 2
+private const val PDF_RENDER_SCALE = 2f
+private const val MAX_PDF_BITMAP_SIDE_PX = 2400
 private const val USER_AGENT =
     "Mozilla/5.0 (Linux; Android 14) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Mobile Safari/537.36"
 
-private val VALID_TX_NUMBER_REGEX = Regex("^[A-Za-z0-9]{1,40}$")
-private val CBE_SHORT_FT_REGEX = Regex("(?i)^FT[A-Z0-9]{8,14}$")
-private val CBE_FULL_FT_WITH_SUFFIX_REGEX = Regex("(?i)^FT[A-Z0-9]{8,12}[0-9]{8}$")
+private val VALID_TELEBIRR_TX_REGEX = Regex("^[A-Za-z0-9]{10}$")
+private val VALID_CBE_RECEIPT_ID_REGEX = Regex("^[A-Za-z0-9_-]{6,64}$")
+private val CBE_FT_IN_SLIP_REGEX = Regex("(?i)\\b(FT[A-Z0-9]{8,14})\\b")
 private val PDF_STREAM_REGEX = Regex("(?s)stream\\r?\\n(.*?)\\r?\\nendstream")
 private val PDF_LITERAL_STRING_REGEX = Regex("\\(([^()\\\\]*(?:\\\\.[^()\\\\]*)*)\\)")
 private val SCRIPT_STYLE_REGEX = Regex("(?is)<(script|style|noscript)[^>]*>.*?</\\1>")
@@ -33,20 +49,45 @@ private val MULTI_SPACE_REGEX = Regex("[\\t\\x0B\\f\\r ]+")
 private val AMOUNT_VALUE_REGEX = Regex("(?i)(?:ETB|Birr|ብር)?\\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)\\s*(?:ETB|Birr|ብር)?")
 private val NUMERIC_AMOUNT_REGEX = Regex("([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)")
 
+// Tunable CBE receipt parsing label constants.
+private val CBE_STATUS_LABELS = listOf("transaction status", "payment status", "status", "state")
+private val CBE_AMOUNT_LABELS = listOf("transferred amount", "total amount debited", "total amount", "amount debited", "amount", "debit amount")
+private val CBE_SENDER_LABELS = listOf("payer", "payer name", "sender", "account holder", "debited account", "from")
+private val CBE_RECEIVER_LABELS = listOf("receiver", "receiver name", "beneficiary", "credited party", "credited account", "to")
+private val CBE_DATE_LABELS = listOf("payment date & time", "payment date", "transaction date", "value date", "date")
+
+// Tunable Telebirr receipt parsing label constants.
+private val TELEBIRR_STATUS_LABELS = listOf("transaction status", "payment status", "status", "የክፍያ ሁኔታ", "ሁኔታ")
+private val TELEBIRR_AMOUNT_LABELS = listOf("settled amount", "total amount", "total paid amount", "paid amount", "amount", "የገንዘብ መጠን", "መጠን")
+private val TELEBIRR_SENDER_LABELS = listOf("payer name", "payer", "sender", "from", "debited party", "ከፋይ")
+private val TELEBIRR_RECEIVER_LABELS = listOf("credited party name", "credited party", "receiver name", "receiver", "beneficiary", "merchant", "to", "ተቀባይ")
+private val TELEBIRR_DATE_LABELS = listOf("payment date", "transaction date", "date & time", "date and time", "date", "ቀን")
+
+// Standardised error message constants shared with PaymentChecker localization.
+internal const val MSG_CBE_TLS_FAILED = "The secure connection to CBE failed"
+internal const val MSG_CBE_UNREACHABLE =
+    "CBE's older receipt service is often unreachable. Try again, or switch between Wi-Fi and mobile data, or use the receipt link."
+internal const val MSG_CBE_TIMEOUT = "The connection to CBE timed out. Please try again."
+internal const val MSG_PAGE_UNREADABLE = "The provider page could not be read"
+internal const val MSG_SLIP_DIFFERENT_PAYMENT = "The slip is for a different payment"
+internal const val MSG_CBE_NO_QR_OR_LINK =
+    "This CBE receipt has no QR code or link, so it cannot be checked. Ask for a screenshot that shows the QR code, or for the receipt link from the CBE app."
+
 /**
- * Single source of truth for official receipt hosts and URL templates.
+ * Single source of truth for official receipt hosts, ports, and URL templates.
  */
 object ProviderHosts {
     const val TELEBIRR_HOST = "transactioninfo.ethiotelecom.et"
+    const val TELEBIRR_PORT = 443
     const val TELEBIRR_RECEIPT_URL_TEMPLATE = "https://transactioninfo.ethiotelecom.et/receipt/{id}"
 
-    const val CBE_RECEIPT_URL_TEMPLATE = "https://mbreciept.cbe.com.et/{id}"
-    const val CBE_LEGACY_FT_URL_TEMPLATE = "https://apps.cbe.com.et:100/?id={id}"
-    val ALLOWED_CBE_HOSTS: List<String> = listOf(
-        "mbreciept.cbe.com.et",
-        "apps.cbe.com.et"
-    )
+    const val CBE_RECEIPT_HOST = "mbreciept.cbe.com.et"
+    const val CBE_RECEIPT_PORT = 443
+    const val CBE_LEGACY_HOST = "apps.cbe.com.et"
+    const val CBE_LEGACY_PORT = 100
 
+    const val CBE_RECEIPT_URL_TEMPLATE = "https://mbreciept.cbe.com.et/{id}"
+    val ALLOWED_CBE_HOSTS: List<String> = listOf(CBE_RECEIPT_HOST, CBE_LEGACY_HOST)
     val ALL_ALLOWED_HOSTS: List<String> = listOf(TELEBIRR_HOST) + ALLOWED_CBE_HOSTS
 }
 
@@ -56,40 +97,49 @@ object ProviderHosts {
 sealed interface FetchResult {
     data class Found(val receipt: ProviderReceipt) : FetchResult
     data object NotFound : FetchResult
+    data class ReferenceMismatch(val receipt: ProviderReceipt?, val message: String) : FetchResult
     data class UnableToCheck(val message: String) : FetchResult
 }
 
 /**
- * Builds and validates the official HTTPS receipt URL for the given provider and transaction number.
+ * Builds the official HTTPS receipt URL strictly from an existing allow-listed link,
+ * a bare CBE Receipt ID (mbreciept.cbe.com.et/<id>), or a 10-character Telebirr transaction number.
+ * Never builds a URL from account digits.
  */
 fun buildOfficialReceiptUrl(
     provider: PaymentProvider,
     transactionNumber: String,
-    receiverAccountSuffix: String? = null
+    officialReceiptUrl: String? = null
 ): String? {
+    val cleanUrl = officialReceiptUrl?.trim().orEmpty()
+    if (cleanUrl.isNotEmpty() && isAllowedOfficialHost(cleanUrl)) {
+        val host = runCatching { URI(cleanUrl).host?.lowercase(Locale.ROOT)?.trimEnd('.') }.getOrNull()
+        val matchesProvider = when (provider) {
+            PaymentProvider.TELEBIRR -> host == ProviderHosts.TELEBIRR_HOST.lowercase(Locale.ROOT)
+            PaymentProvider.CBE -> host != null && ProviderHosts.ALLOWED_CBE_HOSTS.any { it.lowercase(Locale.ROOT) == host }
+        }
+        if (matchesProvider) return cleanUrl
+    }
+
     val cleanId = transactionNumber.trim()
-    if (!VALID_TX_NUMBER_REGEX.matches(cleanId)) return null
-    val suffixDigits = receiverAccountSuffix?.filter(Char::isDigit).orEmpty()
     return when (provider) {
-        PaymentProvider.TELEBIRR -> ProviderHosts.TELEBIRR_RECEIPT_URL_TEMPLATE.replace("{id}", cleanId)
+        PaymentProvider.TELEBIRR -> {
+            if (!VALID_TELEBIRR_TX_REGEX.matches(cleanId)) null
+            else ProviderHosts.TELEBIRR_RECEIPT_URL_TEMPLATE.replace("{id}", cleanId.uppercase(Locale.ROOT))
+        }
         PaymentProvider.CBE -> {
-            val isLegacyFull = CBE_FULL_FT_WITH_SUFFIX_REGEX.matches(cleanId)
-            val isShortFt = CBE_SHORT_FT_REGEX.matches(cleanId)
-            when {
-                isShortFt && suffixDigits.length == 8 -> {
-                    ProviderHosts.CBE_LEGACY_FT_URL_TEMPLATE.replace("{id}", cleanId.uppercase(Locale.ROOT) + suffixDigits)
-                }
-                isLegacyFull -> {
-                    ProviderHosts.CBE_LEGACY_FT_URL_TEMPLATE.replace("{id}", cleanId.uppercase(Locale.ROOT))
-                }
-                else -> ProviderHosts.CBE_RECEIPT_URL_TEMPLATE.replace("{id}", cleanId)
+            // An FT-only reference without a QR/link cannot be checked against CBE.
+            if (cleanId.startsWith("FT", ignoreCase = true) || !VALID_CBE_RECEIPT_ID_REGEX.matches(cleanId)) {
+                null
+            } else {
+                ProviderHosts.CBE_RECEIPT_URL_TEMPLATE.replace("{id}", cleanId)
             }
         }
     }
 }
 
 /**
- * Returns true if the URL uses HTTPS/HTTP syntax and points strictly to an allow-listed official host.
+ * Returns true if the URL uses HTTPS and points strictly to an allow-listed official host and port.
  */
 fun isAllowedOfficialHost(rawUrl: String): Boolean {
     return try {
@@ -97,50 +147,86 @@ fun isAllowedOfficialHost(rawUrl: String): Boolean {
         if (candidate.isEmpty()) return false
         val uri = URI(candidate)
         val scheme = uri.scheme?.lowercase(Locale.ROOT) ?: return false
-        if (scheme != "https" && scheme != "http") return false
+        if (scheme != "https") return false
         val host = uri.host?.lowercase(Locale.ROOT)?.trimEnd('.') ?: return false
-        ProviderHosts.ALL_ALLOWED_HOSTS.any { allowed -> host == allowed.lowercase(Locale.ROOT) }
+        val effectivePort = if (uri.port == -1) 443 else uri.port
+        when (host) {
+            ProviderHosts.TELEBIRR_HOST.lowercase(Locale.ROOT) -> effectivePort == ProviderHosts.TELEBIRR_PORT
+            ProviderHosts.CBE_RECEIPT_HOST.lowercase(Locale.ROOT) -> effectivePort == ProviderHosts.CBE_RECEIPT_PORT
+            ProviderHosts.CBE_LEGACY_HOST.lowercase(Locale.ROOT) -> effectivePort == ProviderHosts.CBE_LEGACY_PORT
+            else -> false
+        }
     } catch (_: Exception) {
         false
     }
 }
 
 /**
- * Fetches and parses an official receipt page (HTML, JSON, or CBE PDF) with strict allow-list checks.
+ * Fetches and parses an official receipt page (HTML, JSON, or CBE PDF via PdfRenderer + ML Kit OCR).
+ * Never disables TLS verification, enforces strict HTTPS host+port allow-listing, and retries once on IO errors.
  */
 suspend fun fetchProviderReceipt(
     provider: PaymentProvider,
     transactionNumber: String,
-    receiverAccountSuffix: String? = null
+    officialReceiptUrl: String? = null,
+    context: Context? = null
 ): FetchResult = withContext(Dispatchers.IO) {
     val cleanId = transactionNumber.trim()
-    if (!VALID_TX_NUMBER_REGEX.matches(cleanId)) {
-        return@withContext FetchResult.UnableToCheck(
-            "Transaction number must contain only letters and digits (up to 40 characters)."
-        )
+    val hasValidOfficialUrl = !officialReceiptUrl.isNullOrBlank() && isAllowedOfficialHost(officialReceiptUrl)
+
+    if (provider == PaymentProvider.CBE && !hasValidOfficialUrl && cleanId.startsWith("FT", ignoreCase = true)) {
+        return@withContext FetchResult.UnableToCheck(MSG_CBE_NO_QR_OR_LINK)
     }
 
-    val cleanSuffix = receiverAccountSuffix?.filter(Char::isDigit).orEmpty()
-    val isShortCbeFtWithoutSuffix = provider == PaymentProvider.CBE &&
-        CBE_SHORT_FT_REGEX.matches(cleanId) &&
-        cleanSuffix.length != 8
+    val initialUrl = buildOfficialReceiptUrl(provider, cleanId, officialReceiptUrl)
+        ?: return@withContext FetchResult.UnableToCheck(
+            if (provider == PaymentProvider.CBE) {
+                MSG_CBE_NO_QR_OR_LINK
+            } else {
+                "Enter a valid 10-character Telebirr transaction number or paste the official link."
+            }
+        )
 
-    val initialUrl = buildOfficialReceiptUrl(provider, cleanId, cleanSuffix)
-        ?: return@withContext FetchResult.UnableToCheck("Could not build the official receipt URL.")
+    var lastFailure: FetchResult.UnableToCheck? = null
+    for (attempt in 1..MAX_NETWORK_ATTEMPTS) {
+        when (val outcome = executeOfficialFetch(provider, cleanId.uppercase(Locale.ROOT), initialUrl, context)) {
+            is FetchResult.UnableToCheck -> {
+                lastFailure = outcome
+                val retryable = outcome.message == MSG_CBE_TIMEOUT || outcome.message == MSG_CBE_UNREACHABLE
+                if (!retryable || attempt == MAX_NETWORK_ATTEMPTS) {
+                    return@withContext outcome
+                }
+            }
+            else -> return@withContext outcome
+        }
+    }
 
+    lastFailure ?: FetchResult.UnableToCheck(MSG_PAGE_UNREADABLE)
+}
+
+/**
+ * Executes one HTTPS lookup with manual redirect validation, strict TLS, and PDF OCR support.
+ */
+private suspend fun executeOfficialFetch(
+    provider: PaymentProvider,
+    cleanId: String,
+    initialUrl: String,
+    context: Context?
+): FetchResult {
     var currentUrl = initialUrl
     var redirects = 0
+    val isCbeLegacyUrl = initialUrl.contains(ProviderHosts.CBE_LEGACY_HOST, ignoreCase = true)
 
     while (redirects <= MAX_REDIRECTS) {
         val parsedUri = try {
             URI(currentUrl)
         } catch (_: Exception) {
-            return@withContext FetchResult.UnableToCheck("Invalid provider URL.")
+            return FetchResult.UnableToCheck("Invalid provider URL.")
         }
 
-        // Enforce HTTPS only and strict allow-list host checking on every hop.
+        // Enforce HTTPS only and strict allow-list host+port checking on every hop.
         if (parsedUri.scheme?.lowercase(Locale.ROOT) != "https" || !isAllowedOfficialHost(currentUrl)) {
-            return@withContext FetchResult.UnableToCheck(
+            return FetchResult.UnableToCheck(
                 "Blocked redirect to an unofficial or non-HTTPS website."
             )
         }
@@ -160,22 +246,15 @@ suspend fun fetchProviderReceipt(
             if (code in 300..399) {
                 val location = connection.getHeaderField("Location")?.trim().orEmpty()
                 if (location.isEmpty()) {
-                    return@withContext FetchResult.UnableToCheck("Provider redirected without a target address.")
+                    return FetchResult.UnableToCheck("Provider redirected without a target address.")
                 }
                 val nextUrl = try {
                     parsedUri.resolve(location).toString()
                 } catch (_: Exception) {
-                    return@withContext FetchResult.UnableToCheck("Provider returned an invalid redirect.")
+                    return FetchResult.UnableToCheck("Provider returned an invalid redirect.")
                 }
-                val nextScheme = try {
-                    URI(nextUrl).scheme?.lowercase(Locale.ROOT)
-                } catch (_: Exception) {
-                    null
-                }
-                if (nextScheme != "https" || !isAllowedOfficialHost(nextUrl)) {
-                    return@withContext FetchResult.UnableToCheck(
-                        "Blocked redirect to an unofficial website."
-                    )
+                if (!isAllowedOfficialHost(nextUrl)) {
+                    return FetchResult.UnableToCheck("Blocked redirect to an unofficial website.")
                 }
                 currentUrl = nextUrl
                 redirects += 1
@@ -183,16 +262,21 @@ suspend fun fetchProviderReceipt(
             }
 
             if (code == HttpURLConnection.HTTP_NOT_FOUND || code == HttpURLConnection.HTTP_GONE) {
-                return@withContext FetchResult.NotFound
+                return FetchResult.NotFound
             }
 
             if (code !in 200..299) {
-                return@withContext FetchResult.UnableToCheck("Provider page returned HTTP $code.")
+                return FetchResult.UnableToCheck("Provider page returned HTTP $code.")
             }
 
-            val rawBytes = readLimitedBytes(connection)
-                ?: return@withContext FetchResult.UnableToCheck("Provider response could not be read.")
             val contentType = connection.contentType?.lowercase(Locale.ROOT).orEmpty()
+            val maxBytes = if (contentType.contains("application/pdf") || isCbeLegacyUrl) {
+                MAX_PDF_RESPONSE_BYTES
+            } else {
+                MAX_RESPONSE_BYTES
+            }
+            val rawBytes = readLimitedBytes(connection, maxBytes)
+                ?: return FetchResult.UnableToCheck(MSG_PAGE_UNREADABLE)
             val isPdf = contentType.contains("application/pdf") || startsWithPdfMagic(rawBytes)
             val utf8Text = if (isPdf) "" else rawBytes.toString(Charsets.UTF_8)
             val isJson = !isPdf && (contentType.contains("application/json") || utf8Text.trimStart().startsWith("{"))
@@ -203,8 +287,12 @@ suspend fun fetchProviderReceipt(
                     Log.d(LOG_TAG, "JSON response Provider=${provider.name} url=$currentUrl bytes=${rawBytes.size} parsed=${jsonReceipt != null}")
                 }
                 if (jsonReceipt != null) {
-                    return@withContext FetchResult.Found(jsonReceipt)
+                    return FetchResult.Found(jsonReceipt)
                 }
+            }
+
+            if (isPdf && provider == PaymentProvider.CBE) {
+                return handleCbePdfResponse(rawBytes = rawBytes, expectedTxId = cleanId, context = context)
             }
 
             val lines = if (isPdf) {
@@ -221,7 +309,7 @@ suspend fun fetchProviderReceipt(
 
             val joinedLower = lines.joinToString(" ").lowercase(Locale.ROOT)
             if (looksLikeNotFoundPage(joinedLower)) {
-                return@withContext FetchResult.NotFound
+                return FetchResult.NotFound
             }
 
             val receipt = when (provider) {
@@ -229,37 +317,173 @@ suspend fun fetchProviderReceipt(
                 PaymentProvider.CBE -> parseCbePage(lines, cleanId)
             }
 
-            return@withContext when {
-                receipt != null -> FetchResult.Found(receipt)
-                isShortCbeFtWithoutSuffix -> FetchResult.UnableToCheck(
-                    "CBE FT references need the last 8 digits of the receiving account (or scan the receipt QR code)."
-                )
-                else -> FetchResult.UnableToCheck("The provider page could not be read")
+            return if (receipt != null) {
+                FetchResult.Found(receipt)
+            } else {
+                FetchResult.UnableToCheck(MSG_PAGE_UNREADABLE)
             }
+        } catch (e: SSLException) {
+            if (BuildConfig.DEBUG) {
+                Log.w(LOG_TAG, "TLS/certificate failure for $currentUrl", e)
+            }
+            return FetchResult.UnableToCheck(MSG_CBE_TLS_FAILED)
+        } catch (e: SocketTimeoutException) {
+            if (BuildConfig.DEBUG) {
+                Log.w(LOG_TAG, "Timeout fetching $currentUrl", e)
+            }
+            return FetchResult.UnableToCheck(
+                if (provider == PaymentProvider.CBE) MSG_CBE_TIMEOUT else "Could not reach the provider page. Check your internet connection and try again."
+            )
+        } catch (e: InterruptedIOException) {
+            if (BuildConfig.DEBUG) {
+                Log.w(LOG_TAG, "Interrupted IO fetching $currentUrl", e)
+            }
+            return FetchResult.UnableToCheck(
+                if (provider == PaymentProvider.CBE) MSG_CBE_TIMEOUT else "Could not reach the provider page. Check your internet connection and try again."
+            )
+        } catch (e: ConnectException) {
+            if (BuildConfig.DEBUG) {
+                Log.w(LOG_TAG, "Connection failed for $currentUrl", e)
+            }
+            return FetchResult.UnableToCheck(
+                if (isCbeLegacyUrl) MSG_CBE_UNREACHABLE else "Could not reach the provider page. Check your internet connection and try again."
+            )
+        } catch (e: UnknownHostException) {
+            if (BuildConfig.DEBUG) {
+                Log.w(LOG_TAG, "Unknown host for $currentUrl", e)
+            }
+            return FetchResult.UnableToCheck(
+                if (isCbeLegacyUrl) MSG_CBE_UNREACHABLE else "Could not reach the provider page. Check your internet connection and try again."
+            )
+        } catch (e: IOException) {
+            if (BuildConfig.DEBUG) {
+                Log.w(LOG_TAG, "IO failure fetching $currentUrl", e)
+            }
+            return FetchResult.UnableToCheck(
+                if (isCbeLegacyUrl) MSG_CBE_UNREACHABLE else "Could not reach the provider page. Check your internet connection and try again."
+            )
         } catch (e: Exception) {
             if (BuildConfig.DEBUG) {
-                Log.w(LOG_TAG, "Failed to fetch receipt for ${provider.name} $cleanId ($currentUrl)", e)
+                Log.w(LOG_TAG, "Unexpected error fetching receipt for ${provider.name} $cleanId ($currentUrl)", e)
             }
-            if (isShortCbeFtWithoutSuffix) {
-                return@withContext FetchResult.UnableToCheck(
-                    "CBE FT references need the last 8 digits of the receiving account (or scan the receipt QR code)."
-                )
-            }
-            return@withContext FetchResult.UnableToCheck(
-                "Could not reach the provider page. Check your internet connection and try again."
-            )
+            return FetchResult.UnableToCheck(MSG_PAGE_UNREADABLE)
         } finally {
             connection?.disconnect()
         }
     }
 
-    FetchResult.UnableToCheck("Too many redirects from the provider page.")
+    return FetchResult.UnableToCheck("Too many redirects from the provider page.")
 }
 
 /**
- * Reads up to MAX_RESPONSE_BYTES of raw bytes from an HTTP response stream.
+ * Handles a downloaded CBE PDF slip using PdfRenderer (2x scale) + ML Kit OCR, falling back to stream parsing if needed.
+ * Deletes the temporary cache file immediately after rendering.
  */
-private fun readLimitedBytes(connection: HttpURLConnection): ByteArray? {
+private suspend fun handleCbePdfResponse(
+    rawBytes: ByteArray,
+    expectedTxId: String,
+    context: Context?
+): FetchResult {
+    if (!startsWithPdfMagic(rawBytes)) {
+        return FetchResult.UnableToCheck(MSG_PAGE_UNREADABLE)
+    }
+
+    val ocrText = if (context != null) renderFirstPdfPageAndOcr(context, rawBytes) else ""
+    val lines = if (ocrText.isNotBlank()) {
+        ocrText.lines().map { it.trim() }.filter { it.isNotEmpty() }
+    } else {
+        extractPdfTextLines(rawBytes)
+    }
+
+    if (BuildConfig.DEBUG) {
+        Log.d(LOG_TAG, "CBE PDF OCR/text (${lines.size} lines):\n${lines.take(120).joinToString("\n")}")
+    }
+
+    val joinedText = lines.joinToString("\n")
+    val joinedLower = joinedText.lowercase(Locale.ROOT)
+    if (looksLikeNotFoundPage(joinedLower)) {
+        return FetchResult.NotFound
+    }
+
+    val receipt = parseCbePage(lines, expectedTxId)
+        ?: return FetchResult.UnableToCheck(MSG_PAGE_UNREADABLE)
+
+    // Verify the FT reference printed on the official slip matches the reference we queried.
+    val expectedFtPrefix = CBE_FT_IN_SLIP_REGEX.find(expectedTxId)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+        ?: expectedTxId.uppercase(Locale.ROOT)
+    val slipMatchesExpected = verifyCbeSlipReferenceMatches(joinedText, expectedFtPrefix)
+    if (!slipMatchesExpected) {
+        return FetchResult.ReferenceMismatch(receipt, MSG_SLIP_DIFFERENT_PAYMENT)
+    }
+
+    return FetchResult.Found(receipt)
+}
+
+/**
+ * Checks whether the expected CBE FT reference appears in the slip text (ignoring whitespace/hyphens).
+ */
+internal fun verifyCbeSlipReferenceMatches(slipText: String, expectedReference: String): Boolean {
+    val normalizedExpected = expectedReference.filter(Char::isLetterOrDigit).uppercase(Locale.ROOT)
+    val ftMatches = CBE_FT_IN_SLIP_REGEX.findAll(slipText)
+        .map { it.groupValues[1].uppercase(Locale.ROOT) }
+        .toList()
+    if (ftMatches.isEmpty()) {
+        val compactSlip = slipText.filter(Char::isLetterOrDigit).uppercase(Locale.ROOT)
+        return compactSlip.contains(normalizedExpected.take(12))
+    }
+    return ftMatches.any { found ->
+        found == normalizedExpected ||
+            normalizedExpected.startsWith(found) ||
+            found.startsWith(normalizedExpected.take(12))
+    }
+}
+
+/**
+ * Writes PDF bytes to cacheDir, renders page 1 at ~2x scale via PdfRenderer, runs ML Kit OCR, and deletes the file.
+ */
+private suspend fun renderFirstPdfPageAndOcr(context: Context, pdfBytes: ByteArray): String {
+    val tempFile = File.createTempFile("cbe_receipt_", ".pdf", context.cacheDir)
+    var pfd: ParcelFileDescriptor? = null
+    var renderer: PdfRenderer? = null
+    var page: PdfRenderer.Page? = null
+    var bitmap: Bitmap? = null
+    return try {
+        tempFile.writeBytes(pdfBytes)
+        pfd = ParcelFileDescriptor.open(tempFile, ParcelFileDescriptor.MODE_READ_ONLY)
+        renderer = PdfRenderer(pfd)
+        if (renderer.pageCount <= 0) return ""
+        page = renderer.openPage(0)
+        val rawW = (page.width * PDF_RENDER_SCALE).toInt().coerceAtLeast(1)
+        val rawH = (page.height * PDF_RENDER_SCALE).toInt().coerceAtLeast(1)
+        val maxSide = maxOf(rawW, rawH)
+        val clamp = if (maxSide > MAX_PDF_BITMAP_SIDE_PX) MAX_PDF_BITMAP_SIDE_PX.toFloat() / maxSide else 1f
+        val width = (rawW * clamp).toInt().coerceAtLeast(1)
+        val height = (rawH * clamp).toInt().coerceAtLeast(1)
+        bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888).apply {
+            eraseColor(Color.WHITE)
+        }
+        page.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY)
+        recognizeTextFromBitmap(bitmap)
+    } catch (e: Exception) {
+        if (BuildConfig.DEBUG) {
+            Log.w(LOG_TAG, "PdfRenderer OCR failed; will fall back to stream text extraction", e)
+        }
+        ""
+    } finally {
+        try { page?.close() } catch (_: Exception) {}
+        try { renderer?.close() } catch (_: Exception) {}
+        try { pfd?.close() } catch (_: Exception) {}
+        if (bitmap != null && !bitmap.isRecycled) {
+            bitmap.recycle()
+        }
+        tempFile.delete()
+    }
+}
+
+/**
+ * Reads up to maxBytes of raw bytes from an HTTP response stream.
+ */
+private fun readLimitedBytes(connection: HttpURLConnection, maxBytes: Int = MAX_RESPONSE_BYTES): ByteArray? {
     val stream = connection.inputStream ?: return null
     return stream.use { input ->
         val output = ByteArrayOutputStream()
@@ -268,12 +492,12 @@ private fun readLimitedBytes(connection: HttpURLConnection): ByteArray? {
         while (true) {
             val read = input.read(buffer)
             if (read <= 0) break
-            val remaining = MAX_RESPONSE_BYTES - total
+            val remaining = maxBytes - total
             if (remaining <= 0) break
             val toWrite = minOf(read, remaining)
             output.write(buffer, 0, toWrite)
             total += toWrite
-            if (total >= MAX_RESPONSE_BYTES) break
+            if (total >= maxBytes) break
         }
         output.toByteArray()
     }
@@ -283,12 +507,11 @@ private fun readLimitedBytes(connection: HttpURLConnection): ByteArray? {
  * Checks whether raw response bytes begin with the standard PDF magic header (%PDF-).
  */
 private fun startsWithPdfMagic(bytes: ByteArray): Boolean {
-    if (bytes.size < 5) return false
+    if (bytes.size < 4) return false
     return bytes[0] == '%'.code.toByte() &&
         bytes[1] == 'P'.code.toByte() &&
         bytes[2] == 'D'.code.toByte() &&
-        bytes[3] == 'F'.code.toByte() &&
-        bytes[4] == '-'.code.toByte()
+        bytes[3] == 'F'.code.toByte()
 }
 
 /**
@@ -467,29 +690,12 @@ private fun looksLikeNotFoundPage(lowerText: String): Boolean {
  * Adapt the label lists below after inspecting real Telebirr output in debug logs (tag "PaymentCheck").
  */
 fun parseTelebirrPage(lines: List<String>, transactionNumber: String): ProviderReceipt? {
-    val status = findLabeledValue(
-        lines,
-        listOf("transaction status", "payment status", "status", "የክፍያ ሁኔታ", "ሁኔታ")
-    ).orEmpty().ifBlank { inferStatusKeyword(lines) }
-
-    val amountRaw = findLabeledValue(
-        lines,
-        listOf("settled amount", "total amount", "total paid amount", "paid amount", "amount", "የገንዘብ መጠን", "መጠን")
-    )
+    val status = findLabeledValue(lines, TELEBIRR_STATUS_LABELS).orEmpty().ifBlank { inferStatusKeyword(lines) }
+    val amountRaw = findLabeledValue(lines, TELEBIRR_AMOUNT_LABELS)
     val amount = amountRaw?.let(::parseAmountFromText) ?: findFirstAmountInLines(lines)
-
-    val sender = findLabeledValue(
-        lines,
-        listOf("payer name", "payer", "sender", "from", "debited party", "ከፋይ")
-    )
-    val receiver = findLabeledValue(
-        lines,
-        listOf("credited party name", "credited party", "receiver name", "receiver", "beneficiary", "merchant", "to", "ተቀባይ")
-    )
-    val dateText = findLabeledValue(
-        lines,
-        listOf("payment date", "transaction date", "date & time", "date and time", "date", "ቀን")
-    )
+    val sender = findLabeledValue(lines, TELEBIRR_SENDER_LABELS)
+    val receiver = findLabeledValue(lines, TELEBIRR_RECEIVER_LABELS)
+    val dateText = findLabeledValue(lines, TELEBIRR_DATE_LABELS)
 
     if (amount == null && status.isBlank()) return null
     return ProviderReceipt(
@@ -507,29 +713,12 @@ fun parseTelebirrPage(lines: List<String>, transactionNumber: String): ProviderR
  * Confirm these labels against a real CBE receipt page in debug logs (tag "PaymentCheck").
  */
 fun parseCbePage(lines: List<String>, transactionNumber: String): ProviderReceipt? {
-    val status = findLabeledValue(
-        lines,
-        listOf("transaction status", "payment status", "status", "state")
-    ).orEmpty().ifBlank { inferStatusKeyword(lines) }
-
-    val amountRaw = findLabeledValue(
-        lines,
-        listOf("transferred amount", "total amount debited", "total amount", "amount debited", "amount", "debit amount")
-    )
+    val status = findLabeledValue(lines, CBE_STATUS_LABELS).orEmpty().ifBlank { inferStatusKeyword(lines) }
+    val amountRaw = findLabeledValue(lines, CBE_AMOUNT_LABELS)
     val amount = amountRaw?.let(::parseAmountFromText) ?: findFirstAmountInLines(lines)
-
-    val sender = findLabeledValue(
-        lines,
-        listOf("payer", "payer name", "sender", "account holder", "debited account", "from")
-    )
-    val receiver = findLabeledValue(
-        lines,
-        listOf("receiver", "receiver name", "beneficiary", "credited party", "credited account", "to")
-    )
-    val dateText = findLabeledValue(
-        lines,
-        listOf("payment date & time", "payment date", "transaction date", "value date", "date")
-    )
+    val sender = findLabeledValue(lines, CBE_SENDER_LABELS)
+    val receiver = findLabeledValue(lines, CBE_RECEIVER_LABELS)
+    val dateText = findLabeledValue(lines, CBE_DATE_LABELS)
 
     if (amount == null && status.isBlank()) return null
     return ProviderReceipt(

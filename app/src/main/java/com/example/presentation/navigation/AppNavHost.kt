@@ -19,7 +19,6 @@ import com.example.data.local.PolicyProgressStore
 import com.example.data.local.ScanRecordEntity
 import com.example.domain.classifier.BanknoteClassifier
 import com.example.domain.model.ClassificationResult
-import com.example.domain.ocr.BanknoteSerialOcr
 import com.example.presentation.screens.alerts.AlertsScreen
 import com.example.presentation.screens.analytics.IntelligenceScreen
 import com.example.presentation.screens.history.ScanHistoryScreen
@@ -48,7 +47,6 @@ fun AppNavHost(
     cloudViewModel: CloudSyncViewModel,
     policyProgressStore: PolicyProgressStore,
     classifier: BanknoteClassifier,
-    serialOcr: BanknoteSerialOcr,
     userDisplayName: String? = null,
     userEmail: String? = null,
     userPhotoUrl: String? = null,
@@ -151,7 +149,6 @@ fun AppNavHost(
             composable(Routes.SCANNER) {
                 ScannerScreen(
                     classifier = classifier,
-                    serialOcr = serialOcr,
                     onBackClick = { navController.popBackStack() },
                     onNavigate = { route ->
                         when (route) {
@@ -285,7 +282,7 @@ fun AppNavHost(
 
             composable(Routes.REPORT) {
                 IncidentReportScreen(
-                    initialSerial = currentInspectionResult?.serialNumber ?: "",
+                    initialSerial = "",
                     initialDenom = currentInspectionResult?.denomination ?: 200,
                     scanResult = currentInspectionResult,
                     onSubmitReport = { report ->
