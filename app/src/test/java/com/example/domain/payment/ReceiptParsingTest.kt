@@ -270,4 +270,47 @@ class ReceiptParsingTest {
         assertFalse(isAllowedCbeWebViewHost("http://mbreciept.cbe.com.et/v2-hfHCx0nVVkJSQGkwckaV"))
         assertFalse(isAllowedCbeWebViewHost("https://evil.example.com/v2-hfHCx0nVVkJSQGkwckaV"))
     }
+
+    /**
+     * Verifies CBE VAT Reg. Date (01/01/2003) is skipped in favor of the actual transaction date.
+     */
+    @Test
+    fun `skips CBE VAT registration date and picks real payment date`() {
+        val lines = listOf(
+            "Commercial Bank of Ethiopia",
+            "VAT Reg. Date: 01/01/2003",
+            "Status: COMPLETED",
+            "Amount: 155 ETB",
+            "Sender: Robel Wondwesen Bekele",
+            "Receiver: Hawaz Atalay Melese",
+            "Payment Date & Time: Dec 28, 2026 03:18 PM"
+        )
+        val parsed = parseCbePage(lines, "v2-hfHCx0ZoiOms5zpOneZn")
+        assertEquals(0, BigDecimal("155").compareTo(parsed?.amount))
+        assertEquals("COMPLETED", parsed?.status)
+        assertEquals("Robel Wondwesen Bekele", parsed?.sender)
+        assertEquals("Hawaz Atalay Melese", parsed?.receiver)
+        assertEquals("Dec 28, 2026 03:18 PM", parsed?.dateText)
+    }
+
+    /**
+     * Verifies split-line VAT Reg. Date (01/01/2003) does not produce a fake date mismatch.
+     */
+    @Test
+    fun `ignores standalone VAT registration placeholder date`() {
+        val lines = listOf(
+            "VAT Reg. Date",
+            "01/01/2003",
+            "Amount: 155 ETB",
+            "Status: COMPLETED",
+            "Sender: Robel Wondwesen Bekele",
+            "Receiver: Hawaz Atalay Melese"
+        )
+        val parsed = parseCbePage(lines, "v2-hfHCx0ZoiOms5zpOneZn")
+        assertNull(parsed?.dateText)
+        assertTrue(isPlaceholderBankDate("01/01/2003"))
+        assertFalse(isPlaceholderBankDate("28/12/2026"))
+        assertTrue(datesRoughlyMatch("Dec 28, 2026 03:18 PM", "28/12/2026 15:18"))
+        assertFalse(datesRoughlyMatch("Dec 28, 2026 03:18 PM", "Dec 27, 2026 03:18 PM"))
+    }
 }

@@ -173,7 +173,7 @@ fun parseReceiptText(
     val amount = cbeSummary?.amount ?: extractAmount(ocrText)
     val receiverText = cbeSummary?.receiver ?: extractLineValueAfterLabels(ocrText, RECEIVER_LABELS)
     val senderText = cbeSummary?.sender ?: extractLineValueAfterLabels(ocrText, SENDER_LABELS)
-    val dateText = cbeSummary?.dateText ?: extractLineValueAfterLabels(ocrText, DATE_LABELS)
+    val dateText = cbeSummary?.dateText ?: extractLineValueAfterLabels(ocrText, DATE_LABELS, skipMetadataDateLines = true)
     val finalTx = txNumber ?: cbeSummary?.transactionNumber
 
     return ReceiptReadResult(
@@ -397,14 +397,20 @@ fun normalizeAmountString(raw: String): BigDecimal? {
 }
 
 /**
- * Finds a best-effort value immediately after or on the line following any of the given labels.
+ * Finds a best-effort value immediately after or on the line following the highest-priority matching label.
  */
-private fun extractLineValueAfterLabels(text: String, labels: List<String>): String? {
+private fun extractLineValueAfterLabels(
+    text: String,
+    labels: List<String>,
+    skipMetadataDateLines: Boolean = false
+): String? {
     val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-    for (i in lines.indices) {
-        val line = lines[i]
-        val lower = line.lowercase(Locale.ROOT)
-        for (label in labels) {
+    val metadataMarkers = listOf("vat reg", "vat registration", "reg. date", "reg date", "registration date", "print date", "issue date", "tin ")
+    for (label in labels) {
+        for (i in lines.indices) {
+            val line = lines[i]
+            val lower = line.lowercase(Locale.ROOT)
+            if (skipMetadataDateLines && label == "date" && metadataMarkers.any { it in lower }) continue
             val idx = lower.indexOf(label)
             if (idx < 0) continue
             if (label.length <= 4) {
@@ -417,10 +423,13 @@ private fun extractLineValueAfterLabels(text: String, labels: List<String>): Str
                 .trimStart(' ', ':', '-', '–', '\t')
                 .trim()
             if (remainder.isNotEmpty() && remainder.lowercase(Locale.ROOT) != label) {
+                if (skipMetadataDateLines && isPlaceholderBankDate(remainder)) continue
                 return remainder
             }
             if (i + 1 < lines.size) {
-                return lines[i + 1]
+                val nextLine = lines[i + 1]
+                if (skipMetadataDateLines && isPlaceholderBankDate(nextLine)) continue
+                return nextLine
             }
         }
     }
