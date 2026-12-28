@@ -32,7 +32,7 @@
 
 | Home | Scan History | Alerts | Payment Check |
 | :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/home.png" width="210" alt="ETB verify Home screen" /> | *Add screenshot* | *Add screenshot* | *Add screenshot* |
+| <img src="docs/screenshots/home.png?v=2" width="210" alt="ETB verify Home screen" /> | *Add screenshot* | *Add screenshot* | *Add screenshot* |
 
 > Drop the remaining screenshots into `docs/screenshots/` and replace the placeholders above.
 
