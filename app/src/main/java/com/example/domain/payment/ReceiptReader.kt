@@ -405,35 +405,7 @@ private fun extractLineValueAfterLabels(
     skipMetadataDateLines: Boolean = false
 ): String? {
     val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }
-    val metadataMarkers = listOf("vat reg", "vat registration", "reg. date", "reg date", "registration date", "print date", "issue date", "tin ")
-    for (label in labels) {
-        for (i in lines.indices) {
-            val line = lines[i]
-            val lower = line.lowercase(Locale.ROOT)
-            if (skipMetadataDateLines && label == "date" && metadataMarkers.any { it in lower }) continue
-            val idx = lower.indexOf(label)
-            if (idx < 0) continue
-            if (label.length <= 4) {
-                val beforeOk = idx == 0 || !lower[idx - 1].isLetterOrDigit()
-                val afterIdx = idx + label.length
-                val afterOk = afterIdx >= lower.length || !lower[afterIdx].isLetterOrDigit()
-                if (!beforeOk || !afterOk) continue
-            }
-            val remainder = line.substring(idx + label.length)
-                .trimStart(' ', ':', '-', '–', '\t')
-                .trim()
-            if (remainder.isNotEmpty() && remainder.lowercase(Locale.ROOT) != label) {
-                if (skipMetadataDateLines && isPlaceholderBankDate(remainder)) continue
-                return remainder
-            }
-            if (i + 1 < lines.size) {
-                val nextLine = lines[i + 1]
-                if (skipMetadataDateLines && isPlaceholderBankDate(nextLine)) continue
-                return nextLine
-            }
-        }
-    }
-    return null
+    return findLabeledValue(lines, labels, skipMetadataDateLines = skipMetadataDateLines)
 }
 
 /**

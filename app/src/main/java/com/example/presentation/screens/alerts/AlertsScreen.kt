@@ -44,8 +44,7 @@ fun AlertsScreen(
     onNavigateToScan: () -> Unit,
     onNavigateToMap: () -> Unit,
     onNavigateToIntel: () -> Unit,
-    onInspectGuideClick: () -> Unit,
-    onCheckSerialClick: () -> Unit = {}
+    onInspectGuideClick: () -> Unit
 ) {
     val langManager = LocalAppLanguage.current
     val isAm = langManager.isAmharic()
@@ -102,49 +101,11 @@ fun AlertsScreen(
                             text = if (isCloudEnabled) {
                                 if (isAm) "ዝርዝር ለማየት ማንኛውንም ማስጠንቀቂያ ይንኩ (የቀጥታ ማመሳሰል)" else "Select a warning for details. Live cloud sync."
                             } else {
-                                if (isAm) "የቀጥታ ማስጠንቀቂያዎች መግባት ይፈልጋሉ። ተከታታይ ቁጥር ከታች ማረጋገጥ ይችላሉ።" else "Shared alerts are off without sign-in. Manual serial lookup works locally."
+                                if (isAm) "የቀጥታ ማስጠንቀቂያዎች መግባት ይፈልጋሉ።" else "Shared alerts are off without sign-in."
                             },
                             style = MaterialTheme.typography.bodyMedium,
                             color = colors.textSecondary
                         )
-                        Spacer(modifier = Modifier.height(AppSpace.sm))
-                        Surface(
-                            onClick = onCheckSerialClick,
-                            shape = RoundedCornerShape(14.dp),
-                            color = colors.card,
-                            border = BorderStroke(1.dp, colors.border),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .heightIn(min = 48.dp)
-                                .testTag("alerts_serial_lookup_button")
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 14.dp, vertical = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(10.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.ManageSearch,
-                                    contentDescription = null,
-                                    tint = colors.textPrimary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Text(
-                                    text = if (isAm) "ተከታታይ ቁጥር በእጅ አረጋግጥ" else "Check Serial Number Manually",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colors.textPrimary,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                    contentDescription = null,
-                                    tint = colors.textSecondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
                     }
                     Spacer(modifier = Modifier.height(AppSpace.md))
                     HorizontalDivider(color = colors.border, thickness = 1.dp)
@@ -213,7 +174,7 @@ fun AlertsScreen(
                                 text = if (isCloudEnabled) {
                                     if (isAm) "ሪፖርት ሲላክ እዚህ ወዲያው ይታያል።" else "Community counterfeit reports will appear here in real time."
                                 } else {
-                                    if (isAm) "መግባት ስለተሰናከለ የጋራ ማስጠንቀቂያዎች አይጫኑም። ፍተሻዎችዎ በስልክዎ ላይ ይቀመጣሉ።" else "Sign-in is disabled, so shared warnings aren't loaded. Your scans and serial lookup stay on this device."
+                                    if (isAm) "መግባት ስለተሰናከለ የጋራ ማስጠንቀቂያዎች አይጫኑም። ፍተሻዎችዎ በስልክዎ ላይ ይቀመጣሉ።" else "Sign-in is disabled, so shared warnings aren't loaded. Your scans stay on this device."
                                 },
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = colors.textSecondary

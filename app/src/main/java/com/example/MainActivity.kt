@@ -12,46 +12,40 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.navigation.compose.rememberNavController
-import com.example.data.local.AppDatabase
-import com.example.data.local.PaymentCheckStore
-import com.example.data.local.PolicyProgressStore
-import com.example.data.repository.ScanRepository
-import com.example.domain.classifier.BanknoteClassifier
+import com.example.di.AppContainer
 import com.example.presentation.localization.LocalAppLanguage
-import com.example.presentation.localization.LocalizationManager
 import com.example.presentation.navigation.AppNavHost
 import com.example.presentation.viewmodel.CloudSyncViewModel
 import com.example.ui.theme.ETBVerifyTheme
 import com.example.ui.theme.LocalAppTheme
-import com.example.ui.theme.ThemeManager
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.launch
 
+/**
+ * Single-activity entry point hosting navigation, theme/language providers, and DI container lifecycle.
+ */
 class MainActivity : ComponentActivity() {
 
-    private lateinit var classifier: BanknoteClassifier
+    private lateinit var appContainer: AppContainer
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         configureAppCheck(this, intent)
         enableEdgeToEdge()
 
-        val database = AppDatabase.getInstance(applicationContext)
-        val scanRepository = ScanRepository(database.scanDao(), database.incidentDao())
-        val policyProgressStore = PolicyProgressStore(applicationContext)
-        CoroutineScope(Dispatchers.IO).launch {
-            PaymentCheckStore(applicationContext).pruneInvalidVerdicts()
+        appContainer = AppContainer(applicationContext)
+        lifecycleScope.launch(Dispatchers.IO) {
+            appContainer.paymentCheckStore.pruneInvalidVerdicts()
         }
-        classifier = BanknoteClassifier(applicationContext)
 
         setContent {
-            val localizationManager = remember { LocalizationManager() }
-            val themeManager = remember { ThemeManager(applicationContext) }
+            val localizationManager = remember { appContainer.localizationManager }
+            val themeManager = remember { appContainer.themeManager }
             val view = LocalView.current
 
             LaunchedEffect(themeManager.isDark) {
@@ -72,7 +66,7 @@ class MainActivity : ComponentActivity() {
                                 initializer {
                                     CloudSyncViewModel(
                                         cloudRepo = null,
-                                        scanRepo = scanRepository,
+                                        scanRepo = appContainer.scanRepository,
                                         currentUserId = "",
                                         displayName = null,
                                         appContext = applicationContext
@@ -84,8 +78,8 @@ class MainActivity : ComponentActivity() {
                         AppNavHost(
                             navController = navController,
                             cloudViewModel = cloudViewModel,
-                            policyProgressStore = policyProgressStore,
-                            classifier = classifier,
+                            policyProgressStore = appContainer.policyProgressStore,
+                            classifier = appContainer.classifier,
                             onDeleteAccount = {
                                 cloudViewModel.deleteAccountCloudAndLocalData()
                             }
@@ -98,6 +92,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
-        classifier.close()
+        if (::appContainer.isInitialized) {
+            appContainer.close()
+        }
     }
 }

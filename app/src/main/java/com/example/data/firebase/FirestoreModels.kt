@@ -36,23 +36,23 @@ data class CloudScanRecord(
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 ) {
-    fun toCreateMap(): Map<String, Any> {
-        val raw = mutableMapOf<String, Any?>(
-            "userId" to userId,
-            "denomination" to sanitizeDenomination(denomination, allowZero = true),
-            "genuine" to genuine,
-            "confidence" to confidence.coerceIn(0.0, 1.0),
-            "serialNumber" to serialNumber.take(64),
-            "latitude" to latitude.coerceIn(-90.0, 90.0),
-            "longitude" to longitude.coerceIn(-180.0, 180.0),
-            "locationName" to locationName.take(160),
-            "defectsSummary" to defectsSummary.take(500),
-            "notes" to notes.take(1000),
-            "localPhotoPath" to localPhotoPath?.takeIf { it.isNotBlank() }?.take(512),
-            "createdAt" to FieldValue.serverTimestamp(),
-            "updatedAt" to FieldValue.serverTimestamp()
-        )
-        return raw.filterValues { it != null }.mapValues { it.value!! }
+    /**
+     * Converts this scan record into a Firestore-safe map omitting null optional fields.
+     */
+    fun toCreateMap(): Map<String, Any> = buildMap {
+        put("userId", userId)
+        put("denomination", sanitizeDenomination(denomination, allowZero = true))
+        put("genuine", genuine)
+        put("confidence", confidence.coerceIn(0.0, 1.0))
+        put("serialNumber", serialNumber.take(64))
+        put("latitude", latitude.coerceIn(-90.0, 90.0))
+        put("longitude", longitude.coerceIn(-180.0, 180.0))
+        put("locationName", locationName.take(160))
+        put("defectsSummary", defectsSummary.take(500))
+        put("notes", notes.take(1000))
+        localPhotoPath?.takeIf { it.isNotBlank() }?.take(512)?.let { put("localPhotoPath", it) }
+        put("createdAt", FieldValue.serverTimestamp())
+        put("updatedAt", FieldValue.serverTimestamp())
     }
 }
 

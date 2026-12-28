@@ -69,7 +69,6 @@ fun InspectionResultScreen(
     onScanNext: () -> Unit,
     onBroadcastHeatmap: () -> Unit,
     onReportThisNote: () -> Unit = onBroadcastHeatmap,
-    onCheckSerial: (String) -> Unit = {},
     onOpenPolicyCenter: () -> Unit = {},
     onResultUpdated: (ClassificationResult) -> Unit = {},
     onBackClick: () -> Unit

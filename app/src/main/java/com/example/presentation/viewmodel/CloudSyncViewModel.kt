@@ -47,7 +47,8 @@ class CloudSyncViewModel(
     private val appContext: Context? = null
 ) : ViewModel() {
 
-    val isCloudEnabled: Boolean = cloudRepo != null && currentUserId.isNotBlank()
+    private val activeCloudRepo: CloudSyncRepository? = cloudRepo?.takeIf { currentUserId.isNotBlank() }
+    val isCloudEnabled: Boolean = activeCloudRepo != null
 
     private val syncQueueMutex = Mutex()
     private var connectivityManager: ConnectivityManager? = null
@@ -70,46 +71,37 @@ class CloudSyncViewModel(
     }
 
     val cloudScansState: StateFlow<UiState<List<CloudScanRecord>>> =
-        if (isCloudEnabled) {
-            cloudRepo!!.observeUserScans(currentUserId)
-                .map<List<CloudScanRecord>, UiState<List<CloudScanRecord>>> { UiState.Success(it) }
-                .catch { emit(UiState.Error(it.message ?: "Unable to sync scans")) }
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5000L),
-                    initialValue = UiState.Loading
-                )
-        } else {
-            MutableStateFlow<UiState<List<CloudScanRecord>>>(UiState.Success(emptyList())).asStateFlow()
-        }
+        activeCloudRepo?.observeUserScans(currentUserId)
+            ?.map<List<CloudScanRecord>, UiState<List<CloudScanRecord>>> { UiState.Success(it) }
+            ?.catch { emit(UiState.Error(it.message ?: "Unable to sync scans")) }
+            ?.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = UiState.Loading
+            )
+            ?: MutableStateFlow<UiState<List<CloudScanRecord>>>(UiState.Success(emptyList())).asStateFlow()
 
     val communityAlertsState: StateFlow<UiState<List<SharedAlertRecord>>> =
-        if (isCloudEnabled) {
-            cloudRepo!!.observeCommunityAlerts()
-                .map<List<SharedAlertRecord>, UiState<List<SharedAlertRecord>>> { UiState.Success(it) }
-                .catch { emit(UiState.Error(it.message ?: "Unable to load live alerts")) }
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5000L),
-                    initialValue = UiState.Loading
-                )
-        } else {
-            MutableStateFlow<UiState<List<SharedAlertRecord>>>(UiState.Success(emptyList())).asStateFlow()
-        }
+        activeCloudRepo?.observeCommunityAlerts()
+            ?.map<List<SharedAlertRecord>, UiState<List<SharedAlertRecord>>> { UiState.Success(it) }
+            ?.catch { emit(UiState.Error(it.message ?: "Unable to load live alerts")) }
+            ?.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = UiState.Loading
+            )
+            ?: MutableStateFlow<UiState<List<SharedAlertRecord>>>(UiState.Success(emptyList())).asStateFlow()
 
     val incidentsState: StateFlow<UiState<List<CloudIncidentReport>>> =
-        if (isCloudEnabled) {
-            cloudRepo!!.observeUserIncidents(currentUserId)
-                .map<List<CloudIncidentReport>, UiState<List<CloudIncidentReport>>> { UiState.Success(it) }
-                .catch { emit(UiState.Error(it.message ?: "Unable to load incident reports")) }
-                .stateIn(
-                    scope = viewModelScope,
-                    started = SharingStarted.WhileSubscribed(5000L),
-                    initialValue = UiState.Loading
-                )
-        } else {
-            MutableStateFlow<UiState<List<CloudIncidentReport>>>(UiState.Success(emptyList())).asStateFlow()
-        }
+        activeCloudRepo?.observeUserIncidents(currentUserId)
+            ?.map<List<CloudIncidentReport>, UiState<List<CloudIncidentReport>>> { UiState.Success(it) }
+            ?.catch { emit(UiState.Error(it.message ?: "Unable to load incident reports")) }
+            ?.stateIn(
+                scope = viewModelScope,
+                started = SharingStarted.WhileSubscribed(5000L),
+                initialValue = UiState.Loading
+            )
+            ?: MutableStateFlow<UiState<List<CloudIncidentReport>>>(UiState.Success(emptyList())).asStateFlow()
 
     val hotspots: StateFlow<List<HotspotZone>> = communityAlertsState
         .map { state ->
@@ -188,7 +180,7 @@ class CloudSyncViewModel(
                         ?.takeIf { path -> path.isNotBlank() && File(path).exists() }
                         .orEmpty()
                     // Negative synthetic ID distinguishes cloud-only rows from Room auto-IDs
-                    val syntheticId = -(key.hashCode().toLong().let { if (it == 0L) 1L else kotlin.math.abs(it) })
+                    val syntheticId = computeSyntheticCloudId(key)
                     merged.add(
                         ScanRecordEntity(
                             id = syntheticId,
@@ -213,8 +205,7 @@ class CloudSyncViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000L), emptyList())
 
     init {
-        if (isCloudEnabled) {
-            val repo = cloudRepo!!
+        activeCloudRepo?.let { repo ->
             viewModelScope.launch {
                 repo.ensureUserProfile(currentUserId, displayName).onFailure { err ->
                     _errorMessage.value = err.message ?: "Could not initialize cloud profile"
@@ -223,6 +214,14 @@ class CloudSyncViewModel(
             }
             registerNetworkRetryCallback()
         }
+    }
+
+    /**
+     * Generates a stable negative synthetic row ID for cloud-only scan records.
+     */
+    private fun computeSyntheticCloudId(key: String): Long {
+        val raw = key.hashCode().toLong()
+        return -(if (raw == 0L) 1L else kotlin.math.abs(raw))
     }
 
     private fun registerNetworkRetryCallback() {
@@ -293,8 +292,7 @@ class CloudSyncViewModel(
                 val cloudMatch = (cloudScansState.value as? UiState.Success)?.data?.firstOrNull { cloud ->
                     val ts = cloud.createdAt?.toDate()?.time ?: 0L
                     val key = cloud.id.ifBlank { buildCloudScanId(ts, cloud.denomination, cloud.genuine) }
-                    val syntheticId = -(key.hashCode().toLong().let { if (it == 0L) 1L else kotlin.math.abs(it) })
-                    syntheticId == id
+                    computeSyntheticCloudId(key) == id
                 }
                 if (cloudMatch != null && cloudMatch.id.isNotBlank()) {
                     repo.deleteScan(currentUserId, cloudMatch.id).onFailure { err ->

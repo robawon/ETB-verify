@@ -31,11 +31,9 @@ import com.example.presentation.screens.policy.PolicyCenterTab
 import com.example.presentation.screens.report.IncidentReportScreen
 import com.example.presentation.screens.result.InspectionResultScreen
 import com.example.presentation.screens.scanner.ScannerScreen
-import com.example.presentation.screens.serial.SerialLookupScreen
 import com.example.presentation.screens.settings.SettingsScreen
 import com.example.presentation.screens.splash.SplashScreen
 import com.example.presentation.viewmodel.CloudSyncViewModel
-import com.example.presentation.viewmodel.UiState
 
 /**
  * Composable navigation host managing app routing across authenticated screens
@@ -56,8 +54,6 @@ fun AppNavHost(
     val scans by cloudViewModel.mergedScans.collectAsStateWithLifecycle()
     val hotspots by cloudViewModel.hotspots.collectAsStateWithLifecycle()
     val duplicateAlerts by cloudViewModel.duplicateAlerts.collectAsStateWithLifecycle()
-    val communityAlertsState by cloudViewModel.communityAlertsState.collectAsStateWithLifecycle()
-    val communityAlerts = (communityAlertsState as? UiState.Success)?.data.orEmpty()
     val isAlertsLoading by cloudViewModel.isAlertsLoading.collectAsStateWithLifecycle()
     val alertsError by cloudViewModel.alertsError.collectAsStateWithLifecycle()
     val syncMessage by cloudViewModel.syncMessage.collectAsStateWithLifecycle()
@@ -125,7 +121,6 @@ fun AppNavHost(
                     onNavigateToAlerts = { navController.navigate(Routes.ALERTS) },
                     onNavigateToIntel = { navController.navigate(Routes.INTELLIGENCE) },
                     onNavigateToHistory = { navController.navigate(Routes.HISTORY) },
-                    onNavigateToSerialLookup = { navController.navigate(Routes.serialLookupRoute()) },
                     onNavigateToPaymentCheck = { navController.navigate(Routes.PAYMENT_CHECK) },
                     onNavigateToPolicyCenter = { tab ->
                         navController.navigate(Routes.policyCenterRoute(tab.name))
@@ -210,9 +205,6 @@ fun AppNavHost(
                         },
                         onBroadcastHeatmap = { navController.navigate(Routes.FRAUD_MAP) },
                         onReportThisNote = { navController.navigate(Routes.REPORT) },
-                        onCheckSerial = { serial ->
-                            navController.navigate(Routes.serialLookupRoute(serial))
-                        },
                         onOpenPolicyCenter = {
                             navController.navigate(Routes.policyCenterRoute(PolicyCenterTab.POLICY.name))
                         },
@@ -302,8 +294,7 @@ fun AppNavHost(
                     onNavigateToScan = { navController.navigate(Routes.SCANNER) },
                     onNavigateToMap = { navController.navigate(Routes.FRAUD_MAP) },
                     onNavigateToIntel = { navController.navigate(Routes.INTELLIGENCE) },
-                    onInspectGuideClick = { navController.navigate(Routes.MANUAL_GUIDE) },
-                    onCheckSerialClick = { navController.navigate(Routes.serialLookupRoute()) }
+                    onInspectGuideClick = { navController.navigate(Routes.MANUAL_GUIDE) }
                 )
             }
 
@@ -348,39 +339,6 @@ fun AppNavHost(
                     },
                     onSignOut = onSignOut,
                     onDeleteAccount = onDeleteAccount,
-                    onBackClick = { navController.popBackStack() }
-                )
-            }
-
-            composable(
-                route = Routes.SERIAL_LOOKUP_WITH_QUERY,
-                arguments = listOf(
-                    navArgument("serial") {
-                        type = NavType.StringType
-                        defaultValue = ""
-                    }
-                )
-            ) { backStackEntry ->
-                val initialSerial = backStackEntry.arguments?.getString("serial").orEmpty()
-                SerialLookupScreen(
-                    initialSerial = initialSerial,
-                    communityAlerts = communityAlerts,
-                    scans = scans,
-                    isAlertsLoading = isAlertsLoading,
-                    alertsError = alertsError,
-                    onReportSerial = { typedSerial ->
-                        currentInspectionResult = ClassificationResult(
-                            label = "counterfeit_200_etb",
-                            isGenuine = false,
-                            denomination = 200,
-                            confidence = 0f,
-                            serialNumber = typedSerial,
-                            isUncertain = true,
-                            uncertainReason = "Reported via manual serial lookup."
-                        )
-                        navController.navigate(Routes.REPORT)
-                    },
-                    onNavigateToScan = { navController.navigate(Routes.SCANNER) },
                     onBackClick = { navController.popBackStack() }
                 )
             }
