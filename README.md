@@ -30,11 +30,9 @@
 
 ## Screenshots
 
-| Home | Scan History | Alerts | Payment Check |
-| :---: | :---: | :---: | :---: |
-| <img src="docs/screenshots/home.png?v=2" width="210" alt="ETB verify Home screen" /> | *Add screenshot* | *Add screenshot* | *Add screenshot* |
-
-> Drop the remaining screenshots into `docs/screenshots/` and replace the placeholders above.
+<p align="center">
+  <img src="docs/screenshots/etb-verify-home.png?v=3" width="260" alt="ETB verify Home screen" />
+</p>
 
 ## Tech Stack
 
