@@ -14,11 +14,7 @@ object Routes {
     const val POLICY_CENTER = "policy_center"
     const val POLICY_CENTER_WITH_TAB = "policy_center?tab={tab}"
     const val SETTINGS = "settings"
-    const val SERIAL_LOOKUP = "serial_lookup"
-    const val SERIAL_LOOKUP_WITH_QUERY = "serial_lookup?serial={serial}"
     const val PAYMENT_CHECK = "payment_check"
 
     fun policyCenterRoute(tab: String = "LEARN"): String = "policy_center?tab=$tab"
-    fun serialLookupRoute(serial: String = ""): String =
-        "serial_lookup?serial=${android.net.Uri.encode(serial)}"
 }

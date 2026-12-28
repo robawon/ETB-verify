@@ -96,7 +96,6 @@ fun HomeScreen(
     onNavigateToAlerts: () -> Unit,
     onNavigateToIntel: () -> Unit,
     onNavigateToHistory: () -> Unit,
-    onNavigateToSerialLookup: () -> Unit = {},
     onNavigateToPaymentCheck: () -> Unit = {},
     onNavigateToPolicyCenter: (PolicyCenterTab) -> Unit,
     onScanDetailClick: (ScanRecordEntity) -> Unit
@@ -437,40 +436,6 @@ fun HomeScreen(
                                     }
 
                                     Spacer(modifier = Modifier.height(12.dp))
-
-                                    Surface(
-                                        onClick = onNavigateToSerialLookup,
-                                        shape = RoundedCornerShape(14.dp),
-                                        color = BrandInk.copy(alpha = 0.08f),
-                                        border = BorderStroke(1.dp, BrandInk.copy(alpha = 0.16f)),
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .testTag("home_serial_lookup_button")
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.ManageSearch,
-                                                contentDescription = null,
-                                                tint = BrandInk,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Text(
-                                                text = if (isAm) "ተከታታይ ቁጥር በእጅ አረጋግጥ" else "Check Serial Number Manually",
-                                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                                color = BrandInk
-                                            )
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.height(10.dp))
 
                                     Surface(
                                         onClick = onNavigateToPaymentCheck,

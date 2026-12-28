@@ -126,16 +126,11 @@ fun buildReportPdf(context: Context, data: ReportData): File {
 
     val notesPaint = TextPaint(textPaint).apply { textSize = 11f }
     val notesLayout = if (data.notes.isNotBlank()) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            StaticLayout.Builder.obtain(data.notes, 0, data.notes.length, notesPaint, printableWidth)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(0f, 1f)
-                .setIncludePad(false)
-                .build()
-        } else {
-            @Suppress("DEPRECATION")
-            StaticLayout(data.notes, notesPaint, printableWidth, Layout.Alignment.ALIGN_NORMAL, 1f, 0f, false)
-        }
+        StaticLayout.Builder.obtain(data.notes, 0, data.notes.length, notesPaint, printableWidth)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(0f, 1f)
+            .setIncludePad(false)
+            .build()
     } else null
 
     data class Block(val draw: (Canvas, Float) -> Float, val height: Float)
@@ -156,24 +151,28 @@ fun buildReportPdf(context: Context, data: ReportData): File {
         cy + 28f - y
     }, 130f))
 
+    /**
+     * Draws one bold-label / regular-value row and returns the next vertical Y coordinate.
+     */
+    fun drawDetailRow(canvas: Canvas, y: Float, label: String, value: String): Float {
+        textPaint.typeface = Typeface.DEFAULT_BOLD
+        canvas.drawText(label, margin, y, textPaint)
+        textPaint.typeface = Typeface.DEFAULT
+        canvas.drawText(value, margin + 130f, y, textPaint)
+        return y + 20f
+    }
+
     // Block: Details Heading & Rows
     blocks.add(Block({ canvas, y ->
         var cy = y
         canvas.drawText(if (data.isAmharic) "የዝርዝር መረጃ" else "Report Details", margin, cy, headingPaint)
         cy += 18f
-        fun drawRowInline(label: String, value: String) {
-            textPaint.typeface = Typeface.DEFAULT_BOLD
-            canvas.drawText(label, margin, cy, textPaint)
-            textPaint.typeface = Typeface.DEFAULT
-            canvas.drawText(value, margin + 130f, cy, textPaint)
-            cy += 20f
-        }
-        drawRowInline(if (data.isAmharic) "የገንዘብ መጠን:" else "Denomination:", denomStr)
+        cy = drawDetailRow(canvas, cy, if (data.isAmharic) "የገንዘብ መጠን:" else "Denomination:", denomStr)
         if (serialStr.isNotEmpty()) {
-            drawRowInline(if (data.isAmharic) "መለያ ቁጥር:" else "Serial Number:", serialStr)
+            cy = drawDetailRow(canvas, cy, if (data.isAmharic) "መለያ ቁጥር:" else "Serial Number:", serialStr)
         }
-        drawRowInline(if (data.isAmharic) "ቦታ:" else "Location:", locationStr)
-        drawRowInline(if (data.isAmharic) "አቅራቢ:" else "Reporter:", reporterStr)
+        cy = drawDetailRow(canvas, cy, if (data.isAmharic) "ቦታ:" else "Location:", locationStr)
+        cy = drawDetailRow(canvas, cy, if (data.isAmharic) "አቅራቢ:" else "Reporter:", reporterStr)
         cy + 10f - y
     }, if (serialStr.isNotEmpty()) 110f else 90f))
 
@@ -190,16 +189,8 @@ fun buildReportPdf(context: Context, data: ReportData): File {
             }
             val confVal = data.aiConfidence?.let { "${(it * 100).toInt()}%" } ?: "N/A"
             val confLabel = if (data.isAmharic) "የእርግጠኛ መጠን: $confVal" else "Model confidence: $confVal"
-
-            fun drawRowInline(label: String, value: String) {
-                textPaint.typeface = Typeface.DEFAULT_BOLD
-                canvas.drawText(label, margin, cy, textPaint)
-                textPaint.typeface = Typeface.DEFAULT
-                canvas.drawText(value, margin + 130f, cy, textPaint)
-                cy += 20f
-            }
-            drawRowInline(if (data.isAmharic) "ውጤት:" else "Verdict:", verdictLabel)
-            drawRowInline(if (data.isAmharic) "እርግጠኛነት:" else "Confidence:", confLabel)
+            cy = drawDetailRow(canvas, cy, if (data.isAmharic) "ውጤት:" else "Verdict:", verdictLabel)
+            cy = drawDetailRow(canvas, cy, if (data.isAmharic) "እርግጠኛነት:" else "Confidence:", confLabel)
             cy + 10f - y
         }, 70f))
     }
@@ -254,7 +245,6 @@ fun buildReportPdf(context: Context, data: ReportData): File {
         }
     }
 
-    data class PageAssignment(val blockIndex: Int, val startY: Float)
     val pageAssignments = mutableListOf<MutableList<Block>>()
     var currentPageBlocks = mutableListOf<Block>()
     var currentY = margin
@@ -288,16 +278,11 @@ fun buildReportPdf(context: Context, data: ReportData): File {
 
         // Draw Footer
         val footerY = pageHeight - 30f
-        val footerLayout = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
-            StaticLayout.Builder.obtain(footerMessage, 0, footerMessage.length, footerPaint, printableWidth)
-                .setAlignment(Layout.Alignment.ALIGN_NORMAL)
-                .setLineSpacing(0f, 1f)
-                .setIncludePad(false)
-                .build()
-        } else {
-            @Suppress("DEPRECATION")
-            StaticLayout(footerMessage, footerPaint, printableWidth, Layout.Alignment.ALIGN_NORMAL, 1f, 0f, false)
-        }
+        val footerLayout = StaticLayout.Builder.obtain(footerMessage, 0, footerMessage.length, footerPaint, printableWidth)
+            .setAlignment(Layout.Alignment.ALIGN_NORMAL)
+            .setLineSpacing(0f, 1f)
+            .setIncludePad(false)
+            .build()
         canvas.save()
         canvas.translate(margin, footerY - footerLayout.height)
         footerLayout.draw(canvas)

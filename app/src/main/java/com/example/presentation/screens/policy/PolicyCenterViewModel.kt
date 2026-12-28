@@ -181,9 +181,11 @@ class PolicyCenterViewModel(
         private val progressStore: PolicyProgressStore,
         private val initialTab: PolicyCenterTab = PolicyCenterTab.LEARN
     ) : ViewModelProvider.Factory {
-        @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
-            return PolicyCenterViewModel(progressStore, initialTab) as T
+            require(modelClass.isAssignableFrom(PolicyCenterViewModel::class.java)) {
+                "Unknown ViewModel class: ${modelClass.name}"
+            }
+            return requireNotNull(modelClass.cast(PolicyCenterViewModel(progressStore, initialTab)))
         }
     }
 }

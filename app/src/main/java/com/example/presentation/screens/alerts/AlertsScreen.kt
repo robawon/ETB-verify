@@ -49,8 +49,7 @@ fun AlertsScreen(
     onNavigateToScan: () -> Unit,
     onNavigateToMap: () -> Unit,
     onNavigateToIntel: () -> Unit,
-    onInspectGuideClick: () -> Unit,
-    onCheckSerialClick: () -> Unit = {}
+    onInspectGuideClick: () -> Unit
 ) {
     val context = LocalContext.current
     val langManager = LocalAppLanguage.current
@@ -123,148 +122,6 @@ fun AlertsScreen(
                             .heightIn(min = 48.dp)
                             .testTag("alerts_serial_lookup_button")
                     ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ManageSearch,
-                                contentDescription = null,
-                                tint = colors.textPrimary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = if (isAm) "ተከታታይ ቁጥር በእጅ አረጋግጥ" else "Check Serial Number Manually",
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = colors.textPrimary,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                                contentDescription = null,
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-                    }
-                }
-
-                // 3) Search & Filter Chips (shown when live alerts exist)
-                if (hotspots.isNotEmpty()) {
-                    item(key = "alerts_search") {
-                        OutlinedTextField(
-                            value = searchQuery,
-                            onValueChange = { searchQuery = it },
-                            placeholder = {
-                                Text(
-                                    text = if (isAm) "በአካባቢ ወይም ዝርዝር ይፈልጉ..." else "Search sub-city or batch details",
-                                    color = colors.textSecondary
-                                )
-                            },
-                            leadingIcon = {
-                                Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.textSecondary)
-                            },
-                            trailingIcon = {
-                                if (searchQuery.isNotEmpty()) {
-                                    IconButton(
-                                        onClick = { searchQuery = "" },
-                                        modifier = Modifier.testTag("alerts_clear_search_button")
-                                    ) {
-                                        Icon(
-                                            Icons.Outlined.Close,
-                                            contentDescription = if (isAm) "ፍለጋ አጽዳ" else "Clear search",
-                                            tint = colors.textSecondary
-                                        )
-                                    }
-                                }
-                            },
-                            singleLine = true,
-                            shape = AppRadius.mediumShape,
-                            colors = OutlinedTextFieldDefaults.colors(
-                                focusedContainerColor = colors.card,
-                                unfocusedContainerColor = colors.card,
-                                focusedBorderColor = if (colors.isDark) BrandLime else colors.textPrimary,
-                                unfocusedBorderColor = colors.border,
-                                focusedTextColor = colors.textPrimary,
-                                unfocusedTextColor = colors.textPrimary
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = AppSpace.md)
-                                .testTag("alerts_search_input")
-                        )
-                    }
-
-                    item(key = "alerts_filter_chips") {
-                        LazyRow(
-                            contentPadding = PaddingValues(horizontal = AppSpace.md),
-                            horizontalArrangement = Arrangement.spacedBy(AppSpace.xs),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            item {
-                                AlertFilterChip(
-                                    label = if (isAm) "ሁሉም" else "All",
-                                    selected = riskFilter == AlertRiskFilter.ALL,
-                                    onClick = { riskFilter = AlertRiskFilter.ALL },
-                                    testTag = "alerts_filter_all"
-                                )
-                            }
-                            item {
-                                AlertFilterChip(
-                                    label = if (isAm) "ከፍተኛ" else "High Risk",
-                                    selected = riskFilter == AlertRiskFilter.HIGH,
-                                    onClick = { riskFilter = AlertRiskFilter.HIGH },
-                                    testTag = "alerts_filter_high"
-                                )
-                            }
-                            item {
-                                AlertFilterChip(
-                                    label = if (isAm) "መጠነኛ" else "Medium",
-                                    selected = riskFilter == AlertRiskFilter.MEDIUM,
-                                    onClick = { riskFilter = AlertRiskFilter.MEDIUM },
-                                    testTag = "alerts_filter_medium"
-                                )
-                            }
-                            item {
-                                Box(
-                                    modifier = Modifier
-                                        .padding(horizontal = 4.dp)
-                                        .size(width = 1.dp, height = 22.dp)
-                                        .background(colors.border)
-                                )
-                            }
-                            item {
-                                AlertFilterChip(
-                                    label = "100 ETB",
-                                    selected = denomFilter == AlertDenomFilter.ETB_100,
-                                    onClick = {
-                                        denomFilter = if (denomFilter == AlertDenomFilter.ETB_100) {
-                                            AlertDenomFilter.ALL
-                                        } else {
-                                            AlertDenomFilter.ETB_100
-                                        }
-                                    },
-                                    testTag = "alerts_filter_100"
-                                )
-                            }
-                            item {
-                                AlertFilterChip(
-                                    label = "200 ETB",
-                                    selected = denomFilter == AlertDenomFilter.ETB_200,
-                                    onClick = {
-                                        denomFilter = if (denomFilter == AlertDenomFilter.ETB_200) {
-                                            AlertDenomFilter.ALL
-                                        } else {
-                                            AlertDenomFilter.ETB_200
-                                        }
-                                    },
-                                    testTag = "alerts_filter_200"
-                                )
-                            }
-                        }
                     }
                 }
 
@@ -299,12 +156,6 @@ fun AlertsScreen(
                                 .fillMaxWidth()
                                 .padding(horizontal = AppSpace.md)
                         ) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(AppSpace.lg),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(AppSpace.xs)
                             ) {
                                 Icon(
                                     imageVector = Icons.Outlined.CloudOff,
