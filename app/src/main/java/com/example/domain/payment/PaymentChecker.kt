@@ -182,7 +182,7 @@ private fun evaluateFoundReceipt(
 
     val claimDate = claims?.dateText?.trim().orEmpty()
     val providerDate = receipt.dateText?.trim().orEmpty()
-    if (claimDate.isNotEmpty() && providerDate.isNotEmpty() && !datesRoughlyMatch(claimDate, providerDate)) {
+    if (claimDate.isNotEmpty() && providerDate.isNotEmpty() && !isPlaceholderBankDate(providerDate) && !datesRoughlyMatch(claimDate, providerDate)) {
         mismatches.add(
             if (isAm) {
                 "ምስሉ ቀኑን \"$claimDate\" ይላል፣ ነገር ግን አገልግሎት ሰጪው \"$providerDate\" ይላል።"

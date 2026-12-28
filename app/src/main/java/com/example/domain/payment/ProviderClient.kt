@@ -60,12 +60,60 @@ private val MULTI_SPACE_REGEX = Regex("[\\t\\x0B\\f\\r ]+")
 private val AMOUNT_VALUE_REGEX = Regex("(?i)(?:ETB|Birr|ብር)?\\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)\\s*(?:ETB|Birr|ብር)?")
 private val NUMERIC_AMOUNT_REGEX = Regex("([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)")
 
-// Tunable CBE receipt parsing label constants.
+// Tunable CBE receipt parsing label constants (ordered most-specific to least-specific).
 private val CBE_STATUS_LABELS = listOf("transaction status", "payment status", "status", "state")
-private val CBE_AMOUNT_LABELS = listOf("transferred amount", "total amount debited", "total amount", "amount debited", "amount", "debit amount")
-private val CBE_SENDER_LABELS = listOf("payer", "payer name", "sender", "account holder", "debited account", "from")
-private val CBE_RECEIVER_LABELS = listOf("receiver", "receiver name", "beneficiary", "credited party", "credited account", "to")
-private val CBE_DATE_LABELS = listOf("payment date & time", "payment date", "transaction date", "value date", "date")
+private val CBE_AMOUNT_LABELS = listOf("transferred amount", "total amount debited", "total amount", "amount debited", "debit amount", "amount")
+private val CBE_SENDER_LABELS = listOf("payer name", "payer", "sender name", "sender", "account holder", "debited account", "from")
+private val CBE_RECEIVER_LABELS = listOf("receiver name", "receiver", "beneficiary", "credited party name", "credited party", "credited account", "to")
+private val CBE_DATE_LABELS = listOf(
+    "payment date & time",
+    "payment date and time",
+    "payment date",
+    "payment time",
+    "transaction date & time",
+    "transaction date and time",
+    "transaction date",
+    "transaction time",
+    "date & time",
+    "date and time",
+    "date of transaction",
+    "transfer date",
+    "transferred on",
+    "completed on",
+    "paid on",
+    "value date",
+    "date"
+)
+private val NON_TRANSACTION_DATE_MARKERS = listOf(
+    "vat reg",
+    "vat registration",
+    "reg. date",
+    "reg date",
+    "registration date",
+    "registered",
+    "tin ",
+    "print date",
+    "printed on",
+    "issue date",
+    "issued on",
+    "license",
+    "established",
+    "incorporat",
+    "certificate",
+    "tax ",
+    "expiry",
+    "effective date"
+)
+private val KNOWN_PLACEHOLDER_DATES = setOf(
+    "01/01/2003",
+    "1/1/2003",
+    "01/10/2003",
+    "1970-01-01",
+    "01/01/1970",
+    "1900-01-01",
+    "01/01/1900",
+    "0001-01-01"
+)
 
 // Tunable Telebirr receipt parsing label constants.
 private val TELEBIRR_STATUS_LABELS = listOf("transaction status", "payment status", "status", "የክፍያ ሁኔታ", "ሁኔታ")
@@ -822,9 +870,9 @@ fun parseJsonReceipt(jsonText: String, transactionNumber: String): ProviderRecei
             .firstNotNullOfOrNull { key ->
                 obj.optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
             }
-        val dateText = listOf("date", "paymentDate", "transactionDate", "timestamp", "createdAt")
+        val dateText = listOf("paymentDate", "transactionDate", "timestamp", "createdAt", "date")
             .firstNotNullOfOrNull { key ->
-                obj.optString(key).trim().takeIf { it.isNotEmpty() && it != "null" }
+                obj.optString(key).trim().takeIf { it.isNotEmpty() && it != "null" && !isPlaceholderBankDate(it) }
             }
         val refId = listOf("reference", "referenceNo", "transactionId", "transactionNumber", "ftNumber")
             .firstNotNullOfOrNull { key ->
@@ -904,7 +952,7 @@ fun parseTelebirrPage(lines: List<String>, transactionNumber: String): ProviderR
     val amount = amountRaw?.let(::parseAmountFromText) ?: findFirstAmountInLines(lines)
     val sender = findLabeledValue(lines, TELEBIRR_SENDER_LABELS)
     val receiver = findLabeledValue(lines, TELEBIRR_RECEIVER_LABELS)
-    val dateText = findLabeledValue(lines, TELEBIRR_DATE_LABELS)
+    val dateText = findLabeledValue(lines, TELEBIRR_DATE_LABELS, skipMetadataDateLines = true)
 
     if (amount == null && status.isBlank()) return null
     return ProviderReceipt(
@@ -929,7 +977,8 @@ fun parseCbePage(lines: List<String>, transactionNumber: String): ProviderReceip
     val amount = summary?.amount ?: amountRaw?.let(::parseAmountFromText) ?: findFirstAmountInLines(lines)
     val sender = summary?.sender ?: findLabeledValue(lines, CBE_SENDER_LABELS)
     val receiver = summary?.receiver ?: findLabeledValue(lines, CBE_RECEIVER_LABELS)
-    val dateText = summary?.dateText ?: findLabeledValue(lines, CBE_DATE_LABELS)
+    val rawDate = summary?.dateText ?: findLabeledValue(lines, CBE_DATE_LABELS, skipMetadataDateLines = true)
+    val dateText = rawDate?.takeUnless(::isPlaceholderBankDate)
     val finalId = summary?.transactionNumber ?: transactionNumber
 
     if (amount == null && status.isBlank()) return null
@@ -944,14 +993,37 @@ fun parseCbePage(lines: List<String>, transactionNumber: String): ProviderReceip
 }
 
 /**
- * Searches lines for any matching label and returns either the remainder of that line or the next line.
+ * Returns true if a date line represents non-transaction metadata (such as CBE's VAT registration date).
  */
-private fun findLabeledValue(lines: List<String>, labels: List<String>): String? {
-    for (index in lines.indices) {
-        val line = lines[index]
-        val lower = line.lowercase(Locale.ROOT)
-        for (label in labels) {
-            val lowerLabel = label.lowercase(Locale.ROOT)
+private fun isNonTransactionDateLine(lowerLine: String): Boolean {
+    return NON_TRANSACTION_DATE_MARKERS.any { marker -> marker in lowerLine }
+}
+
+/**
+ * Returns true if a parsed date string is a known bank/system placeholder or CBE VAT registration date.
+ */
+internal fun isPlaceholderBankDate(rawDate: String): Boolean {
+    val normalized = rawDate.trim().substringBefore(' ').substringBefore('T')
+    return normalized in KNOWN_PLACEHOLDER_DATES
+}
+
+/**
+ * Searches lines for the highest-priority matching label and returns either the remainder of that line
+ * or the next non-empty line, optionally skipping VAT/registration metadata lines for date labels.
+ */
+private fun findLabeledValue(
+    lines: List<String>,
+    labels: List<String>,
+    skipMetadataDateLines: Boolean = false
+): String? {
+    for (label in labels) {
+        val lowerLabel = label.lowercase(Locale.ROOT)
+        for (index in lines.indices) {
+            val line = lines[index]
+            val lower = line.lowercase(Locale.ROOT)
+            if (skipMetadataDateLines && lowerLabel in listOf("date", "value date") && isNonTransactionDateLine(lower)) {
+                continue
+            }
             val matchIndex = lower.indexOf(lowerLabel)
             if (matchIndex < 0) continue
 
@@ -967,11 +1039,15 @@ private fun findLabeledValue(lines: List<String>, labels: List<String>): String?
                 .trimStart(' ', ':', '-', '–', '|', '\t')
                 .trim()
             if (after.isNotEmpty() && after.lowercase(Locale.ROOT) != lowerLabel) {
+                if (skipMetadataDateLines && isPlaceholderBankDate(after)) continue
                 return after
             }
             if (index + 1 < lines.size) {
                 val nextLine = lines[index + 1].trim()
-                if (nextLine.isNotEmpty()) return nextLine
+                if (nextLine.isNotEmpty()) {
+                    if (skipMetadataDateLines && isPlaceholderBankDate(nextLine)) continue
+                    return nextLine
+                }
             }
         }
     }
