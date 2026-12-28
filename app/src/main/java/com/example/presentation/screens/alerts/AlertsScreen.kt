@@ -1,11 +1,14 @@
 package com.example.presentation.screens.alerts
 
+import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
@@ -17,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -31,7 +35,8 @@ import com.example.presentation.localization.LocalAppLanguage
 import com.example.ui.theme.*
 
 /**
- * Calm, divider-separated Alerts feed opening a clear Alert Detail sheet.
+ * Alerts feed with animated risk gauge, area bar chart, search/filter chips,
+ * and shareable warning detail sheet.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -46,18 +51,27 @@ fun AlertsScreen(
     onNavigateToIntel: () -> Unit,
     onInspectGuideClick: () -> Unit
 ) {
+    val context = LocalContext.current
     val langManager = LocalAppLanguage.current
     val isAm = langManager.isAmharic()
     val colors = ETBTheme.colors
     val hotspots = liveHotspots
+
+    var searchQuery by remember { mutableStateOf("") }
+    var riskFilter by remember { mutableStateOf(AlertRiskFilter.ALL) }
+    var denomFilter by remember { mutableStateOf(AlertDenomFilter.ALL) }
     var selectedAlert by remember { mutableStateOf<HotspotZone?>(null) }
+
+    val summary = remember(hotspots, isAm) { computeAlertsSummary(hotspots, isAm) }
+    val filteredHotspots = remember(hotspots, searchQuery, riskFilter, denomFilter) {
+        filterAlerts(hotspots, searchQuery, riskFilter, denomFilter)
+    }
 
     GlowingAppBackground {
         Scaffold(
             topBar = {
                 TopShieldBar(
                     title = Loc.navAlerts(isAm),
-                    // [AM-REVIEW]
                     subtitle = if (isAm) "የአካባቢ ሀሰተኛ ብር ማስጠንቀቂያዎች" else "Recent fake note warnings"
                 )
             },
@@ -81,195 +95,106 @@ fun AlertsScreen(
                     .fillMaxSize()
                     .padding(paddingValues)
                     .testTag("alerts_screen_content"),
-                contentPadding = PaddingValues(top = AppSpace.md, bottom = AppSpace.xl)
+                contentPadding = PaddingValues(top = AppSpace.sm, bottom = AppSpace.xl),
+                verticalArrangement = Arrangement.spacedBy(AppSpace.sm)
             ) {
-                item {
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = AppSpace.md),
-                        verticalArrangement = Arrangement.spacedBy(AppSpace.xxs)
-                    ) {
-                        Text(
-                            // [AM-REVIEW]
-                            text = if (isAm) "${hotspots.size} የአካባቢ ማስጠንቀቂያዎች" else "${hotspots.size} active warnings",
-                            style = MaterialTheme.typography.headlineSmall.tabular(),
-                            color = colors.textPrimary
-                        )
-                        Text(
-                            // [AM-REVIEW]
-                            text = if (isCloudEnabled) {
-                                if (isAm) "ዝርዝር ለማየት ማንኛውንም ማስጠንቀቂያ ይንኩ (የቀጥታ ማመሳሰል)" else "Select a warning for details. Live cloud sync."
-                            } else {
-                                if (isAm) "የቀጥታ ማስጠንቀቂያዎች መግባት ይፈልጋሉ።" else "Shared alerts are off without sign-in."
-                            },
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = colors.textSecondary
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(AppSpace.md))
-                    HorizontalDivider(color = colors.border, thickness = 1.dp)
+                // 1) Risk Overview Gauge & Area Breakdown Card
+                item(key = "risk_overview_diagram") {
+                    AlertsRiskOverviewCard(
+                        summary = summary,
+                        isCloudEnabled = isCloudEnabled,
+                        isLoading = isLoading,
+                        isAm = isAm,
+                        modifier = Modifier.padding(horizontal = AppSpace.md)
+                    )
                 }
 
+                // 2) Quick Manual Serial Lookup shortcut
+                item(key = "serial_lookup_cta") {
+                    Surface(
+                        onClick = onCheckSerialClick,
+                        shape = RoundedCornerShape(14.dp),
+                        color = colors.card,
+                        border = BorderStroke(1.dp, colors.border),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppSpace.md)
+                            .heightIn(min = 48.dp)
+                            .testTag("alerts_serial_lookup_button")
+                    ) {
+                    }
+                }
+
+                // 4) Loading / Error / Empty / Alert Cards
                 if (isLoading && hotspots.isEmpty()) {
-                    item {
-                        Box(
+                    item(key = "alerts_loading") {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = colors.card,
+                            border = BorderStroke(1.dp, colors.border),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = AppSpace.xxl),
-                            contentAlignment = Alignment.Center
+                                .padding(horizontal = AppSpace.md)
                         ) {
-                            CircularProgressIndicator(color = BrandLime)
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = AppSpace.xxl),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator(color = if (colors.isDark) BrandLime else BrandInk)
+                            }
                         }
                     }
                 } else if (errorMessage != null && hotspots.isEmpty()) {
-                    item {
-                        Column(
+                    item(key = "alerts_error") {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = colors.suspectBg,
+                            border = BorderStroke(1.dp, colors.suspectBorder),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(AppSpace.lg),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(AppSpace.xs)
+                                .padding(horizontal = AppSpace.md)
                         ) {
-                            Icon(
-                                imageVector = Icons.Outlined.CloudOff,
-                                contentDescription = null,
-                                tint = colors.suspectFg,
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Text(
-                                text = errorMessage,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.suspectFg
-                            )
-                        }
-                    }
-                } else if (hotspots.isEmpty()) {
-                    item {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(AppSpace.xl),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(AppSpace.xs)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.VerifiedUser,
-                                contentDescription = null,
-                                tint = colors.genuineFg,
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Text(
-                                // [AM-REVIEW]
-                                text = if (isCloudEnabled) {
-                                    if (isAm) "ምንም የቀጥታ ማስጠንቀቂያ የለም" else "No live warnings yet"
-                                } else {
-                                    if (isAm) "የማህበረሰብ ማስጠንቀቂያዎች ዝግ ናቸው" else "Community alerts offline"
-                                },
-                                style = MaterialTheme.typography.titleMedium,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                // [AM-REVIEW]
-                                text = if (isCloudEnabled) {
-                                    if (isAm) "ሪፖርት ሲላክ እዚህ ወዲያው ይታያል።" else "Community counterfeit reports will appear here in real time."
-                                } else {
-                                    if (isAm) "መግባት ስለተሰናከለ የጋራ ማስጠንቀቂያዎች አይጫኑም። ፍተሻዎችዎ በስልክዎ ላይ ይቀመጣሉ።" else "Sign-in is disabled, so shared warnings aren't loaded. Your scans stay on this device."
-                                },
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textSecondary
-                            )
-                        }
-                    }
-                }
-
-                itemsIndexed(hotspots, key = { _, h -> h.id }) { index, hotspot ->
-                    val isHigh = hotspot.risk == RiskLevel.HIGH
-                    val isMed = hotspot.risk == RiskLevel.MEDIUM
-                    val badgeFg = when {
-                        isHigh -> colors.suspectFg
-                        isMed -> colors.amberFg
-                        else -> colors.genuineFg
-                    }
-                    val badgeIcon = when {
-                        isHigh -> Icons.Outlined.WarningAmber
-                        isMed -> Icons.Outlined.Info
-                        else -> Icons.Outlined.CheckCircle
-                    }
-                    val riskLabel = when {
-                        // [AM-REVIEW]
-                        isHigh -> if (isAm) "ከፍተኛ ስጋት" else "High risk"
-                        isMed -> if (isAm) "መጠነኛ ስጋት" else "Medium risk"
-                        else -> if (isAm) "ዝቅተኛ ስጋት" else "Low risk"
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .minimumInteractiveComponentSize()
-                            .clickable { selectedAlert = hotspot }
-                            .padding(horizontal = AppSpace.md, vertical = AppSpace.md)
-                            .testTag("alert_card_${hotspot.id}"),
-                        verticalAlignment = Alignment.Top
-                    ) {
-                        Icon(
-                            imageVector = badgeIcon,
-                            contentDescription = riskLabel,
-                            tint = badgeFg,
-                            modifier = Modifier
-                                .padding(top = 2.dp)
-                                .size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(AppSpace.sm))
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)
                             ) {
-                                Text(
-                                    text = riskLabel,
-                                    color = badgeFg,
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold)
+                                Icon(
+                                    imageVector = Icons.Outlined.CloudOff,
+                                    contentDescription = null,
+                                    tint = colors.suspectFg,
+                                    modifier = Modifier.size(32.dp)
                                 )
                                 Text(
-                                    text = "· ${hotspot.timeAgo}",
-                                    color = colors.textSecondary,
-                                    style = MaterialTheme.typography.labelMedium.tabular()
+                                    text = errorMessage,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = colors.suspectFg
                                 )
                             }
-                            Spacer(modifier = Modifier.height(AppSpace.xxs))
-                            Text(
-                                text = if (isAm) hotspot.nameAm else hotspot.nameEn,
-                                color = colors.textPrimary,
-                                style = MaterialTheme.typography.titleMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Spacer(modifier = Modifier.height(AppSpace.xxs))
-                            Text(
-                                text = hotspot.batchDescription,
-                                color = colors.textSecondary,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis
-                            )
                         }
-                        Spacer(modifier = Modifier.width(AppSpace.xs))
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                            contentDescription = Loc.seeDetails(isAm),
-                            tint = colors.textSecondary,
-                            modifier = Modifier.padding(top = AppSpace.xxs)
+                    }
+                } else if (filteredHotspots.isEmpty()) {
+                    item(key = "alerts_empty") {
+                        AlertsEmptyStateCard(
+                            hasAnyAlerts = hotspots.isNotEmpty(),
+                            isCloudEnabled = isCloudEnabled,
+                            isAm = isAm,
+                            onCheckSerialClick = onCheckSerialClick,
+                            onInspectGuideClick = onInspectGuideClick,
+                            onResetFilters = {
+                                searchQuery = ""
+                                riskFilter = AlertRiskFilter.ALL
+                                denomFilter = AlertDenomFilter.ALL
+                            },
+                            modifier = Modifier.padding(horizontal = AppSpace.md)
                         )
                     }
-                    if (index < hotspots.lastIndex) {
-                        HorizontalDivider(
-                            color = colors.border,
-                            thickness = 1.dp,
-                            modifier = Modifier.padding(start = AppSpace.xxxl)
+                } else {
+                    itemsIndexed(filteredHotspots, key = { _, h -> h.id }) { _, hotspot ->
+                        AlertZoneCard(
+                            hotspot = hotspot,
+                            isAm = isAm,
+                            onClick = { selectedAlert = hotspot },
+                            modifier = Modifier.padding(horizontal = AppSpace.md)
                         )
-                    } else {
-                        HorizontalDivider(color = colors.border, thickness = 1.dp)
                     }
                 }
             }
@@ -278,11 +203,21 @@ fun AlertsScreen(
 
     selectedAlert?.let { alert ->
         val isHigh = alert.risk == RiskLevel.HIGH
-        val badgeColor = if (isHigh) colors.suspectFg else if (alert.risk == RiskLevel.MEDIUM) colors.amberFg else colors.genuineFg
+        val badgeColor = when (alert.risk) {
+            RiskLevel.HIGH -> colors.suspectFg
+            RiskLevel.MEDIUM -> colors.amberFg
+            RiskLevel.LOW -> colors.genuineFg
+        }
+        val badgeBg = when (alert.risk) {
+            RiskLevel.HIGH -> colors.suspectBg
+            RiskLevel.MEDIUM -> colors.amberBg
+            RiskLevel.LOW -> colors.genuineBg
+        }
+
         ModalBottomSheet(
             onDismissRequest = { selectedAlert = null },
             containerColor = colors.card,
-            shape = RoundedCornerShape(topStart = AppRadius.lg, topEnd = AppRadius.lg)
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -290,22 +225,30 @@ fun AlertsScreen(
                     .padding(horizontal = AppSpace.md)
                     .padding(bottom = AppSpace.xl)
                     .testTag("alert_detail_sheet"),
-                verticalArrangement = Arrangement.spacedBy(AppSpace.md)
+                verticalArrangement = Arrangement.spacedBy(AppSpace.sm)
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(AppSpace.sm)
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.WarningAmber,
-                        contentDescription = null,
-                        tint = badgeColor,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Column {
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .clip(CircleShape)
+                            .background(badgeBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = if (isHigh) Icons.Outlined.WarningAmber else Icons.Outlined.Info,
+                            contentDescription = null,
+                            tint = badgeColor,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (isAm) alert.nameAm else alert.nameEn,
-                            style = MaterialTheme.typography.titleLarge,
+                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                             color = colors.textPrimary
                         )
                         Text(
@@ -322,23 +265,30 @@ fun AlertsScreen(
                     color = colors.textPrimary
                 )
 
-                HorizontalDivider(color = colors.border, thickness = 1.dp)
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
+                Surface(
+                    shape = AppRadius.mediumShape,
+                    color = colors.cardSubtle,
+                    border = BorderStroke(1.dp, colors.border),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text(
-                        // [AM-REVIEW]
-                        text = if (isAm) "የተመዘገቡ ሪፖርቶች" else "Reports in area",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = colors.textSecondary
-                    )
-                    Text(
-                        text = "${alert.reportsCount}",
-                        style = MaterialTheme.typography.titleMedium.tabular(),
-                        color = colors.textPrimary
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppSpace.md, vertical = AppSpace.sm),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (isAm) "የተመዘገቡ ሪፖርቶች" else "Reports in area",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = colors.textSecondary
+                        )
+                        Text(
+                            text = "${alert.reportsCount}",
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold).tabular(),
+                            color = colors.textPrimary
+                        )
+                    }
                 }
 
                 Button(
@@ -350,29 +300,230 @@ fun AlertsScreen(
                     shape = AppRadius.mediumShape,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
                 ) {
                     Icon(Icons.Outlined.DocumentScanner, contentDescription = null, modifier = Modifier.size(18.dp))
                     Spacer(modifier = Modifier.width(AppSpace.xs))
-                    Text(Loc.checkBanknote(isAm), style = MaterialTheme.typography.labelLarge)
+                    Text(Loc.checkBanknote(isAm), style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold))
                 }
 
-                OutlinedButton(
-                    onClick = {
-                        selectedAlert = null
-                        onInspectGuideClick()
-                    },
-                    border = BorderStroke(1.dp, colors.border),
-                    shape = AppRadius.mediumShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)
                 ) {
-                    Icon(Icons.AutoMirrored.Outlined.MenuBook, contentDescription = null, modifier = Modifier.size(18.dp), tint = colors.textPrimary)
-                    Spacer(modifier = Modifier.width(AppSpace.xs))
-                    Text(Loc.howToCheck(isAm), color = colors.textPrimary, style = MaterialTheme.typography.labelLarge)
+                    OutlinedButton(
+                        onClick = {
+                            val shareText = buildAlertShareText(alert, isAm)
+                            val sendIntent = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, shareText)
+                            }
+                            context.startActivity(
+                                Intent.createChooser(
+                                    sendIntent,
+                                    if (isAm) "ማስጠንቀቂያ አጋራ" else "Share warning"
+                                )
+                            )
+                        },
+                        border = BorderStroke(1.dp, colors.border),
+                        shape = AppRadius.mediumShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("alert_share_button")
+                    ) {
+                        Icon(
+                            Icons.Outlined.Share,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = colors.textPrimary
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (isAm) "አጋራ" else "Share",
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            selectedAlert = null
+                            onInspectGuideClick()
+                        },
+                        border = BorderStroke(1.dp, colors.border),
+                        shape = AppRadius.mediumShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                    ) {
+                        Icon(
+                            Icons.AutoMirrored.Outlined.MenuBook,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp),
+                            tint = colors.textPrimary
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = Loc.howToCheck(isAm),
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun AlertFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val colors = ETBTheme.colors
+    Surface(
+        shape = AppRadius.pillShape,
+        color = if (selected) BrandLime else Color.Transparent,
+        border = BorderStroke(1.dp, if (selected) BrandLime else colors.border),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .height(40.dp)
+            .clip(AppRadius.pillShape)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = AppSpace.md),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                color = if (selected) BrandInk else colors.textPrimary,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun AlertZoneCard(
+    hotspot: HotspotZone,
+    isAm: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = ETBTheme.colors
+    val isHigh = hotspot.risk == RiskLevel.HIGH
+    val isMed = hotspot.risk == RiskLevel.MEDIUM
+    val badgeFg = when {
+        isHigh -> colors.suspectFg
+        isMed -> colors.amberFg
+        else -> colors.genuineFg
+    }
+    val badgeBg = when {
+        isHigh -> colors.suspectBg
+        isMed -> colors.amberBg
+        else -> colors.genuineBg
+    }
+    val badgeIcon = when {
+        isHigh -> Icons.Outlined.WarningAmber
+        isMed -> Icons.Outlined.Info
+        else -> Icons.Outlined.CheckCircle
+    }
+    val riskLabel = when {
+        isHigh -> if (isAm) "ከፍተኛ ስጋት" else "High risk"
+        isMed -> if (isAm) "መጠነኛ ስጋት" else "Medium risk"
+        else -> if (isAm) "ዝቅተኛ ስጋት" else "Low risk"
+    }
+
+    Surface(
+        shape = AppRadius.largeShape,
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(AppRadius.largeShape)
+            .clickable(onClick = onClick)
+            .testTag("alert_card_${hotspot.id}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(AppSpace.sm),
+            verticalAlignment = Alignment.Top
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(badgeBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = badgeIcon,
+                    contentDescription = riskLabel,
+                    tint = badgeFg,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+            Spacer(modifier = Modifier.width(AppSpace.sm))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "$riskLabel · ${hotspot.timeAgo}",
+                        color = badgeFg,
+                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold).tabular(),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Surface(
+                        shape = AppRadius.pillShape,
+                        color = colors.cardSubtle
+                    ) {
+                        Text(
+                            text = "${hotspot.reportsCount} ${if (isAm) "ሪፖርት" else "rpt"}",
+                            style = MaterialTheme.typography.labelSmall.tabular(),
+                            color = colors.textSecondary,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (isAm) hotspot.nameAm else hotspot.nameEn,
+                    color = colors.textPrimary,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = hotspot.batchDescription,
+                    color = colors.textSecondary,
+                    style = MaterialTheme.typography.bodySmall,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Spacer(modifier = Modifier.width(4.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                contentDescription = Loc.seeDetails(isAm),
+                tint = colors.textSecondary,
+                modifier = Modifier.padding(top = AppSpace.xs)
+            )
         }
     }
 }

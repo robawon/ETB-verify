@@ -1,12 +1,13 @@
 package com.example.presentation.screens.history
 
-import android.content.Intent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -24,6 +25,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.R
 import com.example.data.local.ScanRecordEntity
@@ -43,6 +45,9 @@ import java.util.*
 fun ScanHistoryScreen(
     scans: List<ScanRecordEntity>,
     onDeleteScan: (Long) -> Unit,
+    onNavigateToScan: () -> Unit = {},
+    onCheckSerial: (String) -> Unit = {},
+    onReportScan: (ScanRecordEntity) -> Unit = {},
     onBackClick: () -> Unit
 ) {
     val context = LocalContext.current
@@ -51,21 +56,15 @@ fun ScanHistoryScreen(
     val colors = ETBTheme.colors
 
     var searchQuery by remember { mutableStateOf("") }
-    var selectedFilter by remember { mutableStateOf("All") }
+    var statusFilter by remember { mutableStateOf(HistoryStatusFilter.ALL) }
+    var denomFilter by remember { mutableStateOf(HistoryDenomFilter.ALL) }
     var selectedScanDetail by remember { mutableStateOf<ScanRecordEntity?>(null) }
 
-    val filteredScans = remember(scans, searchQuery, selectedFilter) {
-        scans.filter { scan ->
-            val matchesQuery = scan.locationName.contains(searchQuery, ignoreCase = true) ||
-                scan.denomination.toString().contains(searchQuery)
-            val matchesFilter = when (selectedFilter) {
-                "Genuine" -> scan.isGenuine
-                "Suspect" -> !scan.isGenuine
-                else -> true
-            }
-            matchesQuery && matchesFilter
-        }
+    val totalSummary = remember(scans) { computeScanHistorySummary(scans) }
+    val filteredScans = remember(scans, searchQuery, statusFilter, denomFilter) {
+        filterHistoryScans(scans, searchQuery, statusFilter, denomFilter)
     }
+    val groupedScans = remember(filteredScans) { groupScansByDate(filteredScans) }
 
     val dateFormat = remember { SimpleDateFormat("dd MMM, HH:mm", Locale.getDefault()) }
 
@@ -74,8 +73,7 @@ fun ScanHistoryScreen(
             topBar = {
                 TopShieldBar(
                     title = Loc.scanHistory(isAm),
-                    // [AM-REVIEW]
-                    subtitle = if (isAm) "${scans.size} የተቀመጡ ፍተሻዎች" else "${scans.size} saved checks",
+                    subtitle = if (isAm) "${scans.size} የተቀመጡ ፍተሻዎች" else "${scans.size} saved check${if (scans.size == 1) "" else "s"}",
                     showBack = true,
                     onBackClick = onBackClick,
                     actions = {
@@ -94,173 +92,199 @@ fun ScanHistoryScreen(
             },
             containerColor = Color.Transparent
         ) { paddingValues ->
-            Column(
+            LazyColumn(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues)
-                    .testTag("scan_history_content")
+                    .testTag("scan_history_content"),
+                contentPadding = PaddingValues(
+                    top = AppSpace.sm,
+                    bottom = AppSpace.xl
+                ),
+                verticalArrangement = Arrangement.spacedBy(AppSpace.sm)
             ) {
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = { searchQuery = it },
-                    placeholder = {
-                        Text(
-                            // [AM-REVIEW]
-                            text = if (isAm) "በመጠን ወይም ቦታ ይፈልጉ..." else "Search by note or place",
-                            color = colors.textSecondary
-                        )
-                    },
-                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = colors.textSecondary) },
-                    singleLine = true,
-                    shape = AppRadius.mediumShape,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedContainerColor = colors.card,
-                        unfocusedContainerColor = colors.card,
-                        focusedBorderColor = colors.textPrimary,
-                        unfocusedBorderColor = colors.border,
-                        focusedTextColor = colors.textPrimary,
-                        unfocusedTextColor = colors.textPrimary
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = AppSpace.md, vertical = AppSpace.sm)
-                        .testTag("history_search_input")
-                )
-
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = AppSpace.md, vertical = AppSpace.xxs),
-                    horizontalArrangement = Arrangement.spacedBy(AppSpace.xs)
-                ) {
-                    val filters = listOf(
-                        "All" to (if (isAm) "ሁሉም" else "All"), // [AM-REVIEW]
-                        "Genuine" to Loc.genuine(isAm),
-                        "Suspect" to Loc.suspect(isAm)
+                // 1) Overview Donut + Denomination Split + 7-Day Activity Diagram
+                item(key = "overview_diagram") {
+                    HistoryOverviewDiagramCard(
+                        summary = totalSummary,
+                        isAm = isAm,
+                        modifier = Modifier.padding(horizontal = AppSpace.md)
                     )
-                    filters.forEach { (key, label) ->
-                        val selected = selectedFilter == key
-                        Surface(
-                            shape = AppRadius.pillShape,
-                            color = if (selected) BrandLime else Color.Transparent,
-                            border = BorderStroke(1.dp, if (selected) BrandLime else colors.border),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .height(40.dp)
-                                .clip(AppRadius.pillShape)
-                                .clickable { selectedFilter = key }
-                        ) {
-                            Box(
-                                modifier = Modifier.padding(horizontal = AppSpace.md),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = label,
-                                    color = if (selected) BrandInk else colors.textPrimary,
-                                    style = MaterialTheme.typography.labelMedium.copy(
-                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                }
+
+                // 2) Search bar (supports serial number, defects, note value, location)
+                item(key = "search_bar") {
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        placeholder = {
+                            Text(
+                                text = if (isAm) "በመጠን፣ ቦታ ወይም ተከታታይ ቁጥር..." else "Search note, place, or serial",
+                                color = colors.textSecondary
+                            )
+                        },
+                        leadingIcon = {
+                            Icon(
+                                Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = colors.textSecondary
+                            )
+                        },
+                        trailingIcon = {
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.testTag("history_clear_search_button")
+                                ) {
+                                    Icon(
+                                        Icons.Outlined.Close,
+                                        contentDescription = if (isAm) "ፍለጋ አጽዳ" else "Clear search",
+                                        tint = colors.textSecondary
                                     )
-                                )
+                                }
                             }
+                        },
+                        singleLine = true,
+                        shape = AppRadius.mediumShape,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedContainerColor = colors.card,
+                            unfocusedContainerColor = colors.card,
+                            focusedBorderColor = if (colors.isDark) BrandLime else colors.textPrimary,
+                            unfocusedBorderColor = colors.border,
+                            focusedTextColor = colors.textPrimary,
+                            unfocusedTextColor = colors.textPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = AppSpace.md)
+                            .testTag("history_search_input")
+                    )
+                }
+
+                // 3) Status + Denomination Filter Chips
+                item(key = "filter_chips") {
+                    LazyRow(
+                        contentPadding = PaddingValues(horizontal = AppSpace.md),
+                        horizontalArrangement = Arrangement.spacedBy(AppSpace.xs),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        item {
+                            HistoryFilterChip(
+                                label = if (isAm) "ሁሉም" else "All",
+                                selected = statusFilter == HistoryStatusFilter.ALL,
+                                onClick = { statusFilter = HistoryStatusFilter.ALL },
+                                testTag = "history_filter_all"
+                            )
+                        }
+                        item {
+                            HistoryFilterChip(
+                                label = Loc.genuine(isAm),
+                                selected = statusFilter == HistoryStatusFilter.GENUINE,
+                                onClick = { statusFilter = HistoryStatusFilter.GENUINE },
+                                testTag = "history_filter_genuine"
+                            )
+                        }
+                        item {
+                            HistoryFilterChip(
+                                label = Loc.suspect(isAm),
+                                selected = statusFilter == HistoryStatusFilter.SUSPECT,
+                                onClick = { statusFilter = HistoryStatusFilter.SUSPECT },
+                                testTag = "history_filter_suspect"
+                            )
+                        }
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .padding(horizontal = 4.dp)
+                                    .size(width = 1.dp, height = 22.dp)
+                                    .background(colors.border)
+                            )
+                        }
+                        item {
+                            HistoryFilterChip(
+                                label = "100 ETB",
+                                selected = denomFilter == HistoryDenomFilter.ETB_100,
+                                onClick = {
+                                    denomFilter = if (denomFilter == HistoryDenomFilter.ETB_100) {
+                                        HistoryDenomFilter.ALL
+                                    } else {
+                                        HistoryDenomFilter.ETB_100
+                                    }
+                                },
+                                testTag = "history_filter_100"
+                            )
+                        }
+                        item {
+                            HistoryFilterChip(
+                                label = "200 ETB",
+                                selected = denomFilter == HistoryDenomFilter.ETB_200,
+                                onClick = {
+                                    denomFilter = if (denomFilter == HistoryDenomFilter.ETB_200) {
+                                        HistoryDenomFilter.ALL
+                                    } else {
+                                        HistoryDenomFilter.ETB_200
+                                    }
+                                },
+                                testTag = "history_filter_200"
+                            )
                         }
                     }
                 }
 
-                Spacer(modifier = Modifier.height(AppSpace.sm))
-                HorizontalDivider(color = colors.border, thickness = 1.dp)
-
+                // 4) Empty state OR Date-grouped Scan List
                 if (filteredScans.isEmpty()) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(AppSpace.xs),
-                            modifier = Modifier.padding(AppSpace.xl)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.History,
-                                contentDescription = null,
-                                tint = colors.textSecondary,
-                                modifier = Modifier.size(36.dp)
-                            )
-                            Text(
-                                // [AM-REVIEW]
-                                text = if (isAm) "ምንም የተቀመጠ ፍተሻ የለም" else "No matching checks",
-                                style = MaterialTheme.typography.titleMedium,
-                                color = colors.textPrimary
-                            )
-                            Text(
-                                // [AM-REVIEW]
-                                text = if (isAm) "ሌላ ማጣሪያ ይሞክሩ ወይም አዲስ ብር ይፈትሹ።" else "Try another filter or scan a new note.",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = colors.textSecondary
-                            )
-                        }
+                    item(key = "empty_state") {
+                        ScanHistoryEmptyStateCard(
+                            hasAnyScans = scans.isNotEmpty(),
+                            isAm = isAm,
+                            onScanNote = onNavigateToScan,
+                            onResetFilters = {
+                                searchQuery = ""
+                                statusFilter = HistoryStatusFilter.ALL
+                                denomFilter = HistoryDenomFilter.ALL
+                            },
+                            modifier = Modifier.padding(horizontal = AppSpace.md, vertical = AppSpace.xs)
+                        )
                     }
                 } else {
-                    LazyColumn {
-                        itemsIndexed(filteredScans, key = { _, scan -> scan.id }) { index, scan ->
-                            val thumbRes = if (scan.denomination == 100) R.drawable.etb_100_front else R.drawable.etb_200_front
-                            val photoFile = remember(scan.imageUri) {
-                                if (scan.imageUri.isNotBlank()) File(scan.imageUri).takeIf { it.exists() } else null
-                            }
+                    groupedScans.forEach { (group, groupItems) ->
+                        item(key = "header_${group.name}") {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .minimumInteractiveComponentSize()
-                                    .clickable { selectedScanDetail = scan }
-                                    .padding(horizontal = AppSpace.md, vertical = AppSpace.sm),
+                                    .padding(horizontal = AppSpace.md)
+                                    .padding(top = AppSpace.xs),
+                                horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (photoFile != null) {
-                                    AsyncImage(
-                                        model = photoFile,
-                                        contentDescription = "${scan.denomination} ETB scan photo",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(width = 64.dp, height = 40.dp)
-                                            .clip(AppRadius.smallShape)
-                                            .border(1.dp, colors.border, AppRadius.smallShape)
-                                    )
-                                } else {
-                                    Image(
-                                        painter = painterResource(id = thumbRes),
-                                        contentDescription = "${scan.denomination} ETB",
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier
-                                            .size(width = 64.dp, height = 40.dp)
-                                            .clip(AppRadius.smallShape)
-                                            .border(1.dp, colors.border, AppRadius.smallShape)
-                                    )
-                                }
-                                Spacer(modifier = Modifier.width(AppSpace.sm))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = if (isAm) "${scan.denomination} ብር" else "${scan.denomination} ETB",
-                                        style = MaterialTheme.typography.titleSmall.tabular(),
-                                        color = colors.textPrimary
-                                    )
-                                    Text(
-                                        text = dateFormat.format(Date(scan.timestamp)),
-                                        style = MaterialTheme.typography.bodySmall.tabular(),
-                                        color = colors.textSecondary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                StatusBadge(isGenuine = scan.isGenuine)
-                            }
-                            if (index < filteredScans.lastIndex) {
-                                HorizontalDivider(
-                                    color = colors.border,
-                                    thickness = 1.dp,
-                                    modifier = Modifier.padding(horizontal = AppSpace.md)
+                                Text(
+                                    text = when (group) {
+                                        HistoryDateGroup.TODAY -> if (isAm) "ዛሬ" else "Today"
+                                        HistoryDateGroup.YESTERDAY -> if (isAm) "ትናንት" else "Yesterday"
+                                        HistoryDateGroup.EARLIER -> if (isAm) "ቀደም ሲል" else "Earlier"
+                                    },
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = colors.textPrimary
                                 )
-                            } else {
-                                HorizontalDivider(color = colors.border, thickness = 1.dp)
+                                Text(
+                                    text = if (isAm) "${groupItems.size} ፍተሻ" else "${groupItems.size} item${if (groupItems.size == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.labelSmall.tabular(),
+                                    color = colors.textSecondary
+                                )
                             }
+                        }
+
+                        itemsIndexed(
+                            items = groupItems,
+                            key = { _, scan -> "scan_${scan.id}" }
+                        ) { _, scan ->
+                            HistoryScanRowCard(
+                                scan = scan,
+                                isAm = isAm,
+                                dateFormat = dateFormat,
+                                onClick = { selectedScanDetail = scan },
+                                modifier = Modifier.padding(horizontal = AppSpace.md)
+                            )
                         }
                     }
                 }
@@ -272,7 +296,7 @@ fun ScanHistoryScreen(
         ModalBottomSheet(
             onDismissRequest = { selectedScanDetail = null },
             containerColor = colors.card,
-            shape = RoundedCornerShape(topStart = AppRadius.lg, topEnd = AppRadius.lg)
+            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
         ) {
             Column(
                 modifier = Modifier
@@ -288,12 +312,14 @@ fun ScanHistoryScreen(
                 ) {
                     Text(
                         text = if (isAm) "${scan.denomination} ብር" else "${scan.denomination} ETB",
-                        style = MaterialTheme.typography.titleLarge.tabular(),
+                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold).tabular(),
                         color = colors.textPrimary
                     )
                     StatusBadge(isGenuine = scan.isGenuine)
                 }
+
                 HorizontalDivider(color = colors.border, thickness = 1.dp)
+
                 val detailPhotoFile = remember(scan.imageUri) {
                     if (scan.imageUri.isNotBlank()) File(scan.imageUri).takeIf { it.exists() } else null
                 }
@@ -309,11 +335,41 @@ fun ScanHistoryScreen(
                             .border(1.dp, colors.border, AppRadius.mediumShape)
                     )
                 }
-                Text(
-                    text = "${if (isAm) "ሰዓት" else "Time"}: ${dateFormat.format(Date(scan.timestamp))}",
-                    style = MaterialTheme.typography.bodyMedium.tabular(),
-                    color = colors.textSecondary
-                )
+
+                // Compact detail metrics row
+                Surface(
+                    shape = AppRadius.mediumShape,
+                    color = colors.cardSubtle,
+                    border = BorderStroke(1.dp, colors.border),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(AppSpace.sm),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        DetailInfoRow(
+                            label = if (isAm) "ሰዓት" else "Time",
+                            value = dateFormat.format(Date(scan.timestamp))
+                        )
+                        DetailInfoRow(
+                            label = if (isAm) "እርግጠኝነት" else "Confidence",
+                            value = "${(scan.confidence * 100).toInt()}%"
+                        )
+                        if (scan.serialNumber.isNotBlank()) {
+                            DetailInfoRow(
+                                label = if (isAm) "ተከታታይ ቁጥር" else "Serial",
+                                value = scan.serialNumber
+                            )
+                        }
+                        if (scan.locationName.isNotBlank()) {
+                            DetailInfoRow(
+                                label = if (isAm) "ቦታ" else "Location",
+                                value = scan.locationName
+                            )
+                        }
+                    }
+                }
+
                 if (scan.defectsSummary.isNotBlank()) {
                     Text(
                         text = scan.defectsSummary,
@@ -321,7 +377,67 @@ fun ScanHistoryScreen(
                         color = colors.textSecondary
                     )
                 }
-                Spacer(modifier = Modifier.height(AppSpace.xs))
+
+                Spacer(modifier = Modifier.height(AppSpace.xxs))
+
+                if (scan.serialNumber.isNotBlank()) {
+                    OutlinedButton(
+                        onClick = {
+                            val serial = scan.serialNumber
+                            selectedScanDetail = null
+                            onCheckSerial(serial)
+                        },
+                        border = BorderStroke(1.dp, colors.border),
+                        shape = AppRadius.mediumShape,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("history_detail_check_serial_button")
+                    ) {
+                        Icon(
+                            Icons.Outlined.ManageSearch,
+                            contentDescription = null,
+                            tint = colors.textPrimary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(AppSpace.xs))
+                        Text(
+                            text = if (isAm) "ተከታታይ ቁጥር አረጋግጥ" else "Check serial number",
+                            color = colors.textPrimary,
+                            style = MaterialTheme.typography.labelLarge
+                        )
+                    }
+                }
+
+                if (!scan.isGenuine) {
+                    Button(
+                        onClick = {
+                            selectedScanDetail = null
+                            onReportScan(scan)
+                        },
+                        shape = AppRadius.mediumShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = BrandLime,
+                            contentColor = BrandInk
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .testTag("history_detail_report_button")
+                    ) {
+                        Icon(
+                            Icons.Outlined.ReportProblem,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(AppSpace.xs))
+                        Text(
+                            text = if (isAm) "ይህን ብር ሪፖርት አድርግ" else "Report this note",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
+                        )
+                    }
+                }
+
                 OutlinedButton(
                     onClick = {
                         onDeleteScan(scan.id)
@@ -331,14 +447,164 @@ fun ScanHistoryScreen(
                     shape = AppRadius.mediumShape,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(48.dp)
+                        .heightIn(min = 48.dp)
+                        .testTag("history_detail_delete_button")
                 ) {
-                    Icon(Icons.Outlined.Delete, contentDescription = null, tint = colors.suspectFg)
+                    Icon(
+                        Icons.Outlined.Delete,
+                        contentDescription = null,
+                        tint = colors.suspectFg,
+                        modifier = Modifier.size(18.dp)
+                    )
                     Spacer(modifier = Modifier.width(AppSpace.xs))
-                    // [AM-REVIEW]
-                    Text(if (isAm) "ሰርዝ" else "Delete check", color = colors.suspectFg, style = MaterialTheme.typography.labelLarge)
+                    Text(
+                        text = if (isAm) "ሰርዝ" else "Delete check",
+                        color = colors.suspectFg,
+                        style = MaterialTheme.typography.labelLarge
+                    )
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun HistoryFilterChip(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    val colors = ETBTheme.colors
+    Surface(
+        shape = AppRadius.pillShape,
+        color = if (selected) BrandLime else Color.Transparent,
+        border = BorderStroke(1.dp, if (selected) BrandLime else colors.border),
+        modifier = Modifier
+            .minimumInteractiveComponentSize()
+            .height(40.dp)
+            .clip(AppRadius.pillShape)
+            .clickable(onClick = onClick)
+            .testTag(testTag)
+    ) {
+        Box(
+            modifier = Modifier.padding(horizontal = AppSpace.md),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                color = if (selected) BrandInk else colors.textPrimary,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
+                ),
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun HistoryScanRowCard(
+    scan: ScanRecordEntity,
+    isAm: Boolean,
+    dateFormat: SimpleDateFormat,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = ETBTheme.colors
+    val thumbRes = if (scan.denomination == 100) R.drawable.etb_100_front else R.drawable.etb_200_front
+    val photoFile = remember(scan.imageUri) {
+        if (scan.imageUri.isNotBlank()) File(scan.imageUri).takeIf { it.exists() } else null
+    }
+
+    val subtitleParts = buildList {
+        add(dateFormat.format(Date(scan.timestamp)))
+        if (scan.serialNumber.isNotBlank()) add(scan.serialNumber)
+        else if (scan.locationName.isNotBlank()) add(scan.locationName)
+    }
+
+    Surface(
+        shape = AppRadius.largeShape,
+        color = colors.card,
+        border = BorderStroke(1.dp, colors.border),
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(AppRadius.largeShape)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = AppSpace.sm, vertical = AppSpace.sm),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (photoFile != null) {
+                AsyncImage(
+                    model = photoFile,
+                    contentDescription = "${scan.denomination} ETB scan photo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(width = 64.dp, height = 42.dp)
+                        .clip(AppRadius.smallShape)
+                        .border(1.dp, colors.border, AppRadius.smallShape)
+                )
+            } else {
+                Image(
+                    painter = painterResource(id = thumbRes),
+                    contentDescription = "${scan.denomination} ETB",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .size(width = 64.dp, height = 42.dp)
+                        .clip(AppRadius.smallShape)
+                        .border(1.dp, colors.border, AppRadius.smallShape)
+                )
+            }
+
+            Spacer(modifier = Modifier.width(AppSpace.sm))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = if (isAm) "${scan.denomination} ብር" else "${scan.denomination} ETB",
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold).tabular(),
+                    color = colors.textPrimary
+                )
+                Text(
+                    text = subtitleParts.joinToString(" · "),
+                    style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp).tabular(),
+                    color = colors.textSecondary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.width(AppSpace.xs))
+            StatusBadge(isGenuine = scan.isGenuine)
+        }
+    }
+}
+
+@Composable
+private fun DetailInfoRow(
+    label: String,
+    value: String
+) {
+    val colors = ETBTheme.colors
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = colors.textSecondary
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold).tabular(),
+            color = colors.textPrimary,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

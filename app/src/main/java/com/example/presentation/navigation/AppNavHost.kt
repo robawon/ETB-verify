@@ -317,6 +317,24 @@ fun AppNavHost(
                     onDeleteScan = { id ->
                         cloudViewModel.deleteScan(id)
                     },
+                    onNavigateToScan = { navController.navigate(Routes.SCANNER) },
+                    onCheckSerial = { serial ->
+                        navController.navigate(Routes.serialLookupRoute(serial))
+                    },
+                    onReportScan = { scan ->
+                        currentInspectionResult = ClassificationResult(
+                            label = if (scan.isGenuine) "genuine_${scan.denomination}_etb" else "counterfeit_${scan.denomination}_etb",
+                            isGenuine = scan.isGenuine,
+                            denomination = scan.denomination,
+                            confidence = scan.confidence,
+                            serialNumber = scan.serialNumber,
+                            timestamp = scan.timestamp,
+                            locationName = scan.locationName,
+                            defects = if (scan.defectsSummary.isNotBlank()) listOf(scan.defectsSummary) else emptyList(),
+                            imagePath = scan.imageUri
+                        )
+                        navController.navigate(Routes.REPORT)
+                    },
                     onBackClick = { navController.popBackStack() }
                 )
             }
