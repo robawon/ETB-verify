@@ -24,14 +24,14 @@
 - **Scan History & Visual Breakdown:** Interactive donut chart (genuine vs. suspect share and ETB value totals), `100 / 200 ETB` split bar, 7-day stacked activity bar chart, search by note value/place/serial/defect, status and denomination filters, `Today / Yesterday / Earlier` date grouping, and CSV export.
 - **Alerts & Risk Overview:** Animated semi-circle severity gauge (`Low / Medium / High`), top affected areas bar chart, search and risk/denomination filters, offline-friendly fallback tools, and one-tap shareable English/Amharic warning summaries for messaging apps.
 - **Fraud Map & Insights:** Sub-city hotspot map (`osmdroid`), location search, risk filtering, and repeated serial number duplicate tracking.
-- **Serial Lookup & Incident Reporting:** Manual serial search across local scans and live community alerts, anonymous incident reporting with optional GPS coordinates, and shareable PDF report export.
+- **Incident Reporting:** Anonymous suspect-note reporting with optional GPS coordinates and shareable PDF report export.
 - **Inspection Guide & Policy Center:** Visual front/back reference guides for genuine `100` and `200 ETB` banknotes, security-feature explanations, and privacy/awareness modules.
 - **Bilingual & Accessible UI:** Instant **English / አማርኛ** toggle, Light & Dark themes, spoken verdicts via Android `TextToSpeech`, and tabular numeric typography.
 
 ## Screenshots
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/robawon/ETB-verify/main/docs/screenshots/etb-verify-home.png?v=4" width="260" alt="ETB verify Home screen" />
+  <img src="https://raw.githubusercontent.com/robawon/ETB-verify/main/docs/screenshots/etb-verify-home.png?v=5" width="260" alt="ETB verify Home screen" />
 </p>
 
 ## Tech Stack
@@ -70,8 +70,8 @@ app/src/main/
 │   │   ├── localization/            # English / Amharic strings & manager
 │   │   ├── navigation/              # Navigation graph & route definitions
 │   │   ├── screens/                 # Home, Scanner, Result, History, Alerts, Map,
-│   │   │                            # Payment Check, Serial Lookup, Report, Guide,
-│   │   │                            # Insights, Policy Center, Settings, Splash
+│   │   │                            # Payment Check, Report, Guide, Insights,
+│   │   │                            # Policy Center, Settings, Splash
 │   │   ├── viewmodel/               # CloudSyncViewModel
 │   │   └── voice/                   # VerdictSpeaker (TTS)
 │   └── ui/theme/                    # Colors, Typography, Spacing, Shapes, Theme
@@ -97,7 +97,7 @@ app/src/test/java/com/example/       # Local JVM unit tests (analytics, helpers,
    - Copy `.env.example` to `.env`.
    - `TOMTOM_API_KEY` is optional and only needed if re-enabling TomTom map tiles in the Fraud Map screen.
 4. **Optional — Firebase sync:**
-   - The app works in **Local Mode** (on-device Room storage, scanning, history, and manual serial lookup) even without signing in.
+   - The app works in **Local Mode** (on-device Room storage, scanning, history, and payment receipt checks) even without signing in.
    - To enable live community alerts and Google Sign-In sync, connect your own Firebase project with `app/google-services.json`, enable Authentication + Firestore, and deploy `firestore.rules`.
 5. **Run on a device or emulator:**
    - Select the `app` run configuration and click **Run** (physical device recommended for CameraX scanning and OCR).
