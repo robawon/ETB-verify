@@ -31,7 +31,7 @@
 ## Screenshots
 
 <p align="center">
-  <img src="https://raw.githubusercontent.com/robawon/ETB-verify/main/docs/screenshots/etb-verify-home.png?v=5" width="260" alt="ETB verify Home screen" />
+  <img src="https://raw.githubusercontent.com/robawon/ETB-verify/main/docs/screenshots/etb-verify-home.png?v=6" width="260" alt="ETB verify Home screen" />
 </p>
 
 ## Tech Stack
