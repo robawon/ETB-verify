@@ -1,0 +1,92 @@
+{
+  "project_info": {
+    "project_number": "813318632707",
+    "project_id": "gen-lang-client-0751879600",
+    "storage_bucket": "gen-lang-client-0751879600.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:813318632707:android:9f2f55d76e670e61e3a536",
+        "android_client_info": {
+          "package_name": "com.aistudio.counterwatch.etbcv"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "813318632707-bukbaohv6kna1llrkuuo4s8e6pcjk06a.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.counterwatch.etbcv",
+            "certificate_hash": "3ba46bb11e4375b11049e959be1a23d15435d7bc"
+          }
+        },
+        {
+          "client_id": "813318632707-i1ddk3qckdsv9dnjn0g6l7stpmeob5g8.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAcDd1ZXjGSCK__rjimQdDGiT2a3j0CKBg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "813318632707-i1ddk3qckdsv9dnjn0g6l7stpmeob5g8.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    },
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:813318632707:android:46b24fd897618f1de3a536",
+        "android_client_info": {
+          "package_name": "com.aistudio.robafitness.rbtfvn"
+        }
+      },
+      "oauth_client": [
+        {
+          "client_id": "813318632707-6quk813cu6ea280fmi7qh5r2qqpe5f82.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.robafitness.rbtfvn",
+            "certificate_hash": "edf55d99644a7ff8e23166e45d40d178110e7aca"
+          }
+        },
+        {
+          "client_id": "813318632707-tqgbmqd4sinadp1e50vbbe8q63c50p2s.apps.googleusercontent.com",
+          "client_type": 1,
+          "android_info": {
+            "package_name": "com.aistudio.robafitness.rbtfvn",
+            "certificate_hash": "e665aaa2d398872ab684c574376e39f1d2d451a7"
+          }
+        },
+        {
+          "client_id": "813318632707-i1ddk3qckdsv9dnjn0g6l7stpmeob5g8.apps.googleusercontent.com",
+          "client_type": 3
+        }
+      ],
+      "api_key": [
+        {
+          "current_key": "AIzaSyAcDd1ZXjGSCK__rjimQdDGiT2a3j0CKBg"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": [
+            {
+              "client_id": "813318632707-i1ddk3qckdsv9dnjn0g6l7stpmeob5g8.apps.googleusercontent.com",
+              "client_type": 3
+            }
+          ]
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}
