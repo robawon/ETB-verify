@@ -78,6 +78,7 @@ import com.example.domain.payment.checkPayment
 import com.example.domain.payment.parseReceiptText
 import com.example.domain.payment.readReceiptBitmap
 import com.example.domain.payment.readReceiptImage
+import com.example.domain.payment.recognizeTextFromBitmap
 import com.example.domain.payment.unofficialWebsiteWarning
 import com.example.presentation.localization.LocalAppLanguage
 import com.example.ui.theme.ETBTheme
@@ -681,10 +682,10 @@ fun PaymentCheckScreen(
                 ReceiptCameraScannerOverlay(
                     isAm = isAm,
                     onClose = { showCameraScanner = false },
-                    onQrDetected = { qrValues ->
+                    onQrDetected = { qrValues, frameBitmap ->
                         showCameraScanner = false
                         selectedImageUri = null
-                        capturedThumbnail = null
+                        capturedThumbnail = frameBitmap?.let { createPreviewThumbnail(it, maxSidePx = 480) }
                         pastedInput = ""
                         readError = null
                         checkResult = null
@@ -693,8 +694,31 @@ fun PaymentCheckScreen(
                         extractedClaims = null
                         transactionNumber = ""
                         detectionSource = DetectionSource.NONE
-                        val parsed = parseReceiptText(ocrText = "", qrValues = qrValues)
-                        applyReadResult(parsed)
+                        if (frameBitmap != null) {
+                            isReadingImage = true
+                            scope.launch {
+                                try {
+                                    val ocrText = withContext(Dispatchers.IO) {
+                                        recognizeTextFromBitmap(frameBitmap)
+                                    }
+                                    val parsed = parseReceiptText(ocrText = ocrText, qrValues = qrValues)
+                                    applyReadResult(parsed)
+                                } catch (e: CancellationException) {
+                                    throw e
+                                } catch (_: Exception) {
+                                    val parsed = parseReceiptText(ocrText = "", qrValues = qrValues)
+                                    applyReadResult(parsed)
+                                } finally {
+                                    if (!frameBitmap.isRecycled) {
+                                        frameBitmap.recycle()
+                                    }
+                                    isReadingImage = false
+                                }
+                            }
+                        } else {
+                            val parsed = parseReceiptText(ocrText = "", qrValues = qrValues)
+                            applyReadResult(parsed)
+                        }
                     },
                     onPhotoCaptured = { bitmap ->
                         showCameraScanner = false

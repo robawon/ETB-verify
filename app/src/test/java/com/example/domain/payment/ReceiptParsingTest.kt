@@ -313,4 +313,68 @@ class ReceiptParsingTest {
         assertTrue(datesRoughlyMatch("Dec 28, 2026 03:18 PM", "28/12/2026 15:18"))
         assertFalse(datesRoughlyMatch("Dec 28, 2026 03:18 PM", "Dec 27, 2026 03:18 PM"))
     }
+
+    /**
+     * Verifies the fake green CBE receipt (9,000.00 debited vs Total Amount Debited 2000) is parsed and flagged as tampered.
+     */
+    @Test
+    fun `detects internal amount contradiction on fake green CBE receipt`() {
+        val text = """
+            Thank You!
+            Success
+            Message
+            ETB 9,000.00 debited from ABDI NUMER A/TEMAM for Mr Bereket Teketel Lonasako-ETB-2677 on 22-Jan-2025 with transaction ID: FT25023M59ZB.
+            Total Amount Debited ETB 2000 with commission of ETB 0 and 15% VAT of ETB0.00.
+            Commercial Bank of Ethiopia
+        """.trimIndent()
+        val parsed = parseReceiptText(text)
+        assertEquals(PaymentProvider.CBE, parsed.detectedProvider)
+        assertEquals("FT25023M59ZB", parsed.claims.transactionNumber)
+        assertEquals("FT25023M59ZB", parsed.claims.ocrTransactionNumber)
+        assertEquals(0, BigDecimal("9000.00").compareTo(parsed.claims.amount))
+        assertEquals(0, BigDecimal("2000").compareTo(parsed.claims.totalDebitedAmount))
+        assertEquals("ABDI NUMER A/TEMAM", parsed.claims.senderText)
+        assertEquals("Mr Bereket Teketel Lonasako", parsed.claims.receiverText)
+        assertEquals("22-Jan-2025", parsed.claims.dateText)
+
+        val tampering = detectInternalTampering(parsed.claims, isAm = false)
+        assertTrue(tampering.isNotEmpty())
+    }
+
+    /**
+     * Verifies a genuine purple CBE receipt with matching service charge, VAT, and disaster recovery passes math checks.
+     */
+    @Test
+    fun `accepts genuine CBE receipt whose amount plus fees equals total debited`() {
+        val text = """
+            ETB 24,254.00 has been debited from Robel Wondwesen Bekele ETB-0376 for Zeritu Amare Gerba ETB-5522 on Dec 03, 2026 05:52 PM with transaction ID: FT26337LHS23. Reason: MB Transfer
+            Total Amount Debited: ETB24257.60 with Service Charge of ETB3.00, VAT (15%) of ETB0.45 and Disaster Recovery (5%) of ETB0.15.
+            Commercial Bank of Ethiopia
+        """.trimIndent()
+        val parsed = parseReceiptText(text)
+        assertEquals(0, BigDecimal("24254.00").compareTo(parsed.claims.amount))
+        assertEquals(0, BigDecimal("24257.60").compareTo(parsed.claims.totalDebitedAmount))
+        assertEquals(0, BigDecimal("3.60").compareTo(parsed.claims.totalFeesAmount))
+        assertTrue(detectInternalTampering(parsed.claims, isAm = false).isEmpty())
+    }
+
+    /**
+     * Verifies a stolen real QR code pasted onto a forged receipt with a different FT ID is flagged immediately.
+     */
+    @Test
+    fun `flags mismatch when printed FT ID differs from provider record`() {
+        val mismatch = detectPrintedVsProviderIdMismatch(
+            ocrTx = "FT25023M59ZB",
+            providerTx = "FT26337LHS23",
+            isAm = false
+        )
+        assertTrue(mismatch != null)
+        assertNull(
+            detectPrintedVsProviderIdMismatch(
+                ocrTx = "FT26337LHS23",
+                providerTx = "FT26337LHS23",
+                isAm = false
+            )
+        )
+    }
 }

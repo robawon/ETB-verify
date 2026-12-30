@@ -55,11 +55,29 @@ private val AMOUNT_SUFFIX_REGEX = Regex(
 private val AMOUNT_PREFIX_REGEX = Regex("(?i)\\b(?:ETB|Birr|ብር)\\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)\\b")
 private val CLEAN_NUMBER_REGEX = Regex("^([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)$")
 
-// Tunable CBE Transaction Summary sentence regex (works across OCR line breaks).
+// Tunable CBE Transaction Summary sentence regex (works across OCR line breaks and older receipts without "has been").
 private val CBE_SUMMARY_REGEX = Regex(
-    "(?i)(?:ETB|Birr)\\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)\\s+has\\s+been\\s+debited\\s+from\\s+(.+?)\\s+for\\s+(.+?)\\s+on\\s+(.+?)\\s+with\\s+transaction\\s+id\\s*[:#\\-]?\\s*(FT[A-Z0-9]{6,22})"
+    "(?i)(?:ETB|Birr)\\s*([0-9]{1,3}(?:,[0-9]{2,3})*(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)\\s+(?:has\\s+been\\s+)?debited\\s+from\\s+(.+?)\\s+for\\s+(.+?)\\s+on\\s+(.+?)\\s+with\\s+transaction\\s+id\\s*[:#\\-]?\\s*(FT[A-Z0-9]{6,22})"
 )
-private val CBE_ACCOUNT_TAG_REGEX = Regex("(?i)\\s+(?:ETB|ACC(?:OUNT)?)[\\-\\s]*\\d{3,}\\s*$")
+private val CBE_ACCOUNT_TAG_REGEX = Regex("(?i)[\\s\\-]+(?:ETB|ACC(?:OUNT)?)[\\-\\s]*\\d{3,}\\s*$")
+
+// Tunable total-debited and fee regexes for internal receipt consistency checks.
+private val AMOUNT_TOKEN = "(?:[0-9]{1,3}(?:,[0-9]{2,3})+(?:\\.[0-9]{1,2})?|[0-9]+(?:\\.[0-9]{1,2})?)"
+private val TOTAL_DEBITED_PREFIX_REGEX = Regex(
+    "(?i)total\\s+(?:amount\\s+)?debited\\s*[:\\-]?\\s*(?:ETB|Birr|ብር)\\s*($AMOUNT_TOKEN)"
+)
+private val TOTAL_DEBITED_SUFFIX_REGEX = Regex(
+    "(?i)total\\s+(?:amount\\s+)?debited\\s*[:\\-]?\\s*($AMOUNT_TOKEN)\\s*(?:ETB|Birr|ብር)"
+)
+private val SERVICE_OR_COMMISSION_FEE_REGEX = Regex(
+    "(?i)(?:service\\s+charge|commission)(?:\\s*\\([^)]*\\))?\\s*(?:of|:)?\\s*(?:ETB|Birr|ብር)\\s*($AMOUNT_TOKEN)"
+)
+private val VAT_FEE_REGEX = Regex(
+    "(?i)\\bvat(?:\\s*\\([^)]*\\))?\\s*(?:of|:)?\\s*(?:ETB|Birr|ብር)\\s*($AMOUNT_TOKEN)"
+)
+private val DISASTER_FEE_REGEX = Regex(
+    "(?i)disaster\\s+recovery(?:\\s*\\([^)]*\\))?\\s*(?:of|:)?\\s*(?:ETB|Birr|ብር)\\s*($AMOUNT_TOKEN)"
+)
 
 // Tunable receiver/sender/date labels for best-effort OCR extraction.
 private val RECEIVER_LABELS = listOf("transaction to", "credited party name", "credited party", "receiver name", "receiver", "beneficiary", "merchant", "to")
@@ -171,9 +189,13 @@ fun parseReceiptText(
     )
     val cbeSummary = parseCbeSummarySentence(ocrText)
     val amount = cbeSummary?.amount ?: extractAmount(ocrText)
+    val totalDebitedAmount = extractTotalDebitedAmount(ocrText)
+    val totalFeesAmount = extractParsedFeesTotal(ocrText)
     val receiverText = cbeSummary?.receiver ?: extractLineValueAfterLabels(ocrText, RECEIVER_LABELS)
     val senderText = cbeSummary?.sender ?: extractLineValueAfterLabels(ocrText, SENDER_LABELS)
     val dateText = cbeSummary?.dateText ?: extractLineValueAfterLabels(ocrText, DATE_LABELS, skipMetadataDateLines = true)
+    val ocrTxOnly = cbeSummary?.transactionNumber
+        ?: extractOcrOnlyTransactionNumber(ocrText, detectedProvider)
     val finalTx = txNumber ?: cbeSummary?.transactionNumber
 
     return ReceiptReadResult(
@@ -186,7 +208,10 @@ fun parseReceiptText(
             amount = amount,
             receiverText = receiverText,
             senderText = senderText,
-            dateText = dateText
+            dateText = dateText,
+            totalDebitedAmount = totalDebitedAmount,
+            totalFeesAmount = totalFeesAmount,
+            ocrTransactionNumber = ocrTxOnly
         ),
         unofficialUrls = unofficialUrls,
         officialReceiptUrl = preferredOfficialUrl
@@ -383,6 +408,49 @@ fun extractAmount(text: String): BigDecimal? {
     AMOUNT_SUFFIX_REGEX.find(text)?.groupValues?.get(1)?.let { return normalizeAmountString(it) }
     AMOUNT_PREFIX_REGEX.find(text)?.groupValues?.get(1)?.let { return normalizeAmountString(it) }
     return null
+}
+
+/**
+ * Extracts a "Total Amount Debited" value from receipt OCR text for internal consistency checking.
+ */
+internal fun extractTotalDebitedAmount(text: String): BigDecimal? {
+    TOTAL_DEBITED_PREFIX_REGEX.find(text)?.groupValues?.get(1)?.let { return normalizeAmountString(it) }
+    TOTAL_DEBITED_SUFFIX_REGEX.find(text)?.groupValues?.get(1)?.let { return normalizeAmountString(it) }
+    return null
+}
+
+/**
+ * Sums explicitly stated fee lines (service charge / commission, VAT, disaster recovery) when present.
+ */
+internal fun extractParsedFeesTotal(text: String): BigDecimal? {
+    var total = BigDecimal.ZERO
+    var foundAny = false
+    listOf(SERVICE_OR_COMMISSION_FEE_REGEX, VAT_FEE_REGEX, DISASTER_FEE_REGEX).forEach { regex ->
+        regex.find(text)?.groupValues?.get(1)?.let(::normalizeAmountString)?.let { fee ->
+            total = total.add(fee)
+            foundAny = true
+        }
+    }
+    return if (foundAny) total else null
+}
+
+/**
+ * Extracts a transaction ID strictly from printed OCR text (ignoring QR URLs) to cross-check against QR codes.
+ */
+private fun extractOcrOnlyTransactionNumber(
+    ocrText: String,
+    providerHint: PaymentProvider?
+): String? {
+    if (ocrText.isBlank()) return null
+    return when (providerHint) {
+        PaymentProvider.CBE -> CBE_LABELED_TX_REGEX.find(ocrText)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+            ?: CBE_BARE_TX_REGEX.find(ocrText)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+        PaymentProvider.TELEBIRR -> TELEBIRR_LABELED_TX_REGEX.find(ocrText)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+            ?: findLikelyTelebirrToken(ocrText)
+        null -> CBE_LABELED_TX_REGEX.find(ocrText)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+            ?: TELEBIRR_LABELED_TX_REGEX.find(ocrText)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+            ?: CBE_BARE_TX_REGEX.find(ocrText)?.groupValues?.get(1)?.uppercase(Locale.ROOT)
+    }
 }
 
 /**

@@ -118,7 +118,7 @@ private val ScannerPanel = Color(0xFF0D2024)
 fun ReceiptCameraScannerOverlay(
     isAm: Boolean,
     onClose: () -> Unit,
-    onQrDetected: (List<String>) -> Unit,
+    onQrDetected: (List<String>, Bitmap?) -> Unit,
     onPhotoCaptured: (Bitmap) -> Unit,
     onPickScreenshotClick: () -> Unit
 ) {
@@ -180,9 +180,9 @@ fun ReceiptCameraScannerOverlay(
                 onToggleTorch = { torchEnabled = !torchEnabled },
                 onClose = onClose,
                 onCameraUnavailable = { cameraUnavailable = true },
-                onQrDetected = { values ->
+                onQrDetected = { values, frameBitmap ->
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                    mainExecutor.execute { onQrDetected(values) }
+                    mainExecutor.execute { onQrDetected(values, frameBitmap) }
                 },
                 onCaptureStarted = {
                     isCapturing = true
@@ -241,7 +241,7 @@ private fun ReceiptLiveCameraContent(
     onToggleTorch: () -> Unit,
     onClose: () -> Unit,
     onCameraUnavailable: () -> Unit,
-    onQrDetected: (List<String>) -> Unit,
+    onQrDetected: (List<String>, Bitmap?) -> Unit,
     onCaptureStarted: () -> Unit,
     onPhotoCaptured: (Bitmap) -> Unit,
     onCaptureFailed: () -> Unit,
@@ -838,7 +838,7 @@ private fun analyzeFrameForQr(
     qrScanner: com.google.mlkit.vision.barcode.BarcodeScanner,
     qrHandled: AtomicBoolean,
     isDisposed: AtomicBoolean,
-    onQrFound: (List<String>) -> Unit
+    onQrFound: (List<String>, Bitmap?) -> Unit
 ) {
     if (isDisposed.get() || qrHandled.get()) {
         imageProxy.close()
@@ -856,7 +856,10 @@ private fun analyzeFrameForQr(
                 if (isDisposed.get()) return@addOnSuccessListener
                 val values = barcodes.mapNotNull { it.rawValue?.trim() }.filter { it.isNotEmpty() }
                 if (values.isNotEmpty() && qrHandled.compareAndSet(false, true)) {
-                    onQrFound(values)
+                    val frameBitmap = runCatching {
+                        imageProxyToUprightBitmap(imageProxy, maxDimensionPx = 1600)
+                    }.getOrNull()
+                    onQrFound(values, frameBitmap)
                 }
             }
             .addOnCompleteListener {
