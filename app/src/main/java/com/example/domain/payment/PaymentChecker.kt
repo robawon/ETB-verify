@@ -53,13 +53,14 @@ suspend fun checkPayment(
         "This receipt does not match the provider's record. It is probably fake or edited."
     }
 
+    val internalMismatches = detectInternalTampering(claims, isAm)
     val result = when (fetchResult) {
         is FetchResult.ReferenceMismatch -> PaymentCheckResult(
             verdict = PaymentVerdict.MISMATCH,
             provider = provider,
             transactionNumber = cleanNumber,
             providerReceipt = fetchResult.receipt,
-            mismatches = listOf(
+            mismatches = internalMismatches + listOf(
                 if (isAm) "ደረሰኙ ለሌላ ክፍያ ነው።" else fetchResult.message
             ),
             warnings = warnings,
@@ -71,7 +72,7 @@ suspend fun checkPayment(
             provider = provider,
             transactionNumber = cleanNumber,
             providerReceipt = null,
-            mismatches = listOf(
+            mismatches = internalMismatches + listOf(
                 if (isAm) {
                     "ይህ ቁጥር ወይም ሊንክ በአገልግሎት ሰጪው ገጽ ላይ አልተገኘም።"
                 } else {
@@ -82,21 +83,34 @@ suspend fun checkPayment(
             message = wrongHeadline
         )
 
-        is FetchResult.UnableToCheck -> PaymentCheckResult(
-            verdict = PaymentVerdict.UNABLE_TO_CHECK,
-            provider = provider,
-            transactionNumber = cleanNumber,
-            providerReceipt = null,
-            mismatches = emptyList(),
-            warnings = warnings,
-            message = localizeUnableMessage(fetchResult.message, isAm)
-        )
+        is FetchResult.UnableToCheck -> if (internalMismatches.isNotEmpty()) {
+            PaymentCheckResult(
+                verdict = PaymentVerdict.MISMATCH,
+                provider = provider,
+                transactionNumber = cleanNumber,
+                providerReceipt = null,
+                mismatches = internalMismatches,
+                warnings = warnings,
+                message = wrongHeadline
+            )
+        } else {
+            PaymentCheckResult(
+                verdict = PaymentVerdict.UNABLE_TO_CHECK,
+                provider = provider,
+                transactionNumber = cleanNumber,
+                providerReceipt = null,
+                mismatches = emptyList(),
+                warnings = warnings,
+                message = localizeUnableMessage(fetchResult.message, isAm)
+            )
+        }
 
         is FetchResult.Found -> evaluateFoundReceipt(
             provider = provider,
             transactionNumber = cleanNumber,
             receipt = fetchResult.receipt,
             claims = claims,
+            initialMismatches = internalMismatches,
             warnings = warnings,
             isAm = isAm,
             wrongHeadline = wrongHeadline
@@ -138,11 +152,18 @@ private fun evaluateFoundReceipt(
     transactionNumber: String,
     receipt: ProviderReceipt,
     claims: ReceiptClaims?,
+    initialMismatches: List<String> = emptyList(),
     warnings: MutableList<String>,
     isAm: Boolean,
     wrongHeadline: String
 ): PaymentCheckResult {
-    val mismatches = mutableListOf<String>()
+    val mismatches = initialMismatches.toMutableList()
+
+    detectPrintedVsProviderIdMismatch(
+        ocrTx = claims?.ocrTransactionNumber,
+        providerTx = receipt.transactionNumber,
+        isAm = isAm
+    )?.let { mismatches.add(it) }
 
     val claimAmount = claims?.amount
     val providerAmount = receipt.amount
@@ -238,6 +259,79 @@ private fun evaluateFoundReceipt(
             warnings = warnings,
             message = wrongHeadline
         )
+    }
+}
+
+private val CBE_FT_COMPARE_REGEX = Regex("^FT[A-Z0-9]{6,22}$")
+private val TELEBIRR_ID_COMPARE_REGEX = Regex("^[A-Z0-9]{10}$")
+private val FEE_TOLERANCE = BigDecimal("1.00")
+
+/**
+ * Checks whether amounts and fees printed inside the same receipt image contradict each other
+ * (for example: "ETB 9,000.00 debited" alongside "Total Amount Debited ETB 2000").
+ */
+internal fun detectInternalTampering(claims: ReceiptClaims?, isAm: Boolean): List<String> {
+    if (claims == null) return emptyList()
+    val issues = mutableListOf<String>()
+    val amount = claims.amount ?: return emptyList()
+    val totalDebited = claims.totalDebitedAmount ?: return emptyList()
+
+    if (totalDebited.compareTo(amount) < 0) {
+        issues.add(
+            if (isAm) {
+                "ደረሰኙ ከራሱ ጋር ይቃረናል፤ ዋናው መጠን ${formatAmount(amount)} ብር ሲሆን ጠቅላላ የተቀነሰው ${formatAmount(totalDebited)} ብር ነው።"
+            } else {
+                "The receipt contradicts itself: amount is ${formatAmount(amount)} ETB but Total Amount Debited is ${formatAmount(totalDebited)} ETB."
+            }
+        )
+        return issues
+    }
+
+    val fees = claims.totalFeesAmount
+    if (fees != null) {
+        val expectedTotal = amount.add(fees)
+        val diff = expectedTotal.subtract(totalDebited).abs()
+        val totalBelowExpected = totalDebited.compareTo(expectedTotal.subtract(FEE_TOLERANCE)) < 0
+        val feesNonZeroMismatch = fees.compareTo(BigDecimal.ZERO) > 0 && diff.compareTo(FEE_TOLERANCE) > 0
+        if (totalBelowExpected || feesNonZeroMismatch) {
+            issues.add(
+                if (isAm) {
+                    "የደረሰኙ ሂሳብ አይዛመድም፤ ${formatAmount(amount)} + ${formatAmount(fees)} ክፍያ = ${formatAmount(expectedTotal)} ብር፣ ነገር ግን ደረሰኙ ጠቅላላ ${formatAmount(totalDebited)} ብር ይላል።"
+                } else {
+                    "The receipt math does not add up: ${formatAmount(amount)} + ${formatAmount(fees)} fees = ${formatAmount(expectedTotal)} ETB, but Total Amount Debited says ${formatAmount(totalDebited)} ETB."
+                }
+            )
+        }
+    }
+    return issues
+}
+
+/**
+ * Flags a fake/edited receipt when the printed FT or Telebirr ID differs from the official provider record
+ * (catches scams that paste a genuine QR code onto a forged screenshot).
+ */
+internal fun detectPrintedVsProviderIdMismatch(
+    ocrTx: String?,
+    providerTx: String?,
+    isAm: Boolean
+): String? {
+    val normOcr = ocrTx?.filter(Char::isLetterOrDigit)?.uppercase(Locale.ROOT).orEmpty()
+    val normProv = providerTx?.filter(Char::isLetterOrDigit)?.uppercase(Locale.ROOT).orEmpty()
+    if (normOcr.isEmpty() || normProv.isEmpty()) return null
+
+    val bothCbeFt = CBE_FT_COMPARE_REGEX.matches(normOcr) && CBE_FT_COMPARE_REGEX.matches(normProv)
+    val bothTelebirr = !normOcr.startsWith("FT") && !normProv.startsWith("FT") &&
+        TELEBIRR_ID_COMPARE_REGEX.matches(normOcr) && TELEBIRR_ID_COMPARE_REGEX.matches(normProv)
+
+    if (!bothCbeFt && !bothTelebirr) return null
+    val matches = normOcr == normProv ||
+        (bothCbeFt && (normOcr.startsWith(normProv) || normProv.startsWith(normOcr)))
+    if (matches) return null
+
+    return if (isAm) {
+        "ምስሉ የግብይት ቁጥር \"$ocrTx\" ያሳያል፣ ነገር ግን የQR ኮዱ / አገልግሎት ሰጪው መረጃ \"$providerTx\" ነው።"
+    } else {
+        "The image shows transaction ID \"$ocrTx\" but the QR code / provider record is for \"$providerTx\"."
     }
 }
 
